@@ -1,0 +1,77 @@
+# Assist Call for iPhone, iPad, Mac and Apple Vision Pro
+
+The Apple app for [Assist Call](https://github.com/your-github-user/assist-call-ha):
+Home Assistant calls you, speaks, and listens to your answer.
+
+One multiplatform SwiftUI target (no Mac Catalyst):
+
+| Platform | Minimum | How a call rings |
+| --- | --- | --- |
+| iPhone | iOS 17 | CallKit: the system call screen, including on the lock screen |
+| iPad | iPadOS 17 | CallKit, same as iPhone. All orientations and multitasking. |
+| Apple Vision Pro | visionOS 1 | CallKit |
+| Mac (native) | macOS 14 | A time-sensitive notification with **Answer** / **Decline** buttons, plus the app's own call window. macOS has no CallKit or VoIP push. |
+
+Sign-in: Home Assistant username and password (with two-factor), the pairing QR
+code (iPhone and iPad camera), or the pairing link from Home Assistant's
+notification (any device; **Paste pairing link** also works).
+
+Implements the integration's protocol spec (`spec/openapi.yaml` and
+`spec/asyncapi.yaml` in assist-call-ha) and the relay API (assist-call-relay).
+
+## Build
+
+```bash
+brew install xcodegen
+```
+
+```bash
+xcodegen
+```
+
+Open `AssistCall.xcodeproj` and set your team. Then check `project.yml`:
+
+- `PRODUCT_BUNDLE_IDENTIFIER`: your App ID. The same ID is used on every
+  platform, so one purchase covers iPhone, iPad, Mac and Vision Pro.
+- `AssistCallRelayURL`: your deployed relay. Leave it empty for a personal
+  build, and pick "My own build of the app" in the integration, which then
+  pushes with your APNs key itself.
+
+Push notifications don't work in the simulator. Test on real devices.
+Xcode builds use the APNs sandbox and TestFlight/App Store builds use
+production. The app detects which one it is from its provisioning profile.
+
+### Apple developer portal
+
+1. **Identifiers**: App ID with **Push Notifications** and **Time Sensitive
+   Notifications** (the latter is used by the Mac app).
+2. **Keys**: an APNs key (`.p8`) for the relay. One key covers all platforms.
+
+## How calls work
+
+- **iPhone, iPad, Vision Pro**: a PushKit VoIP push from the relay is reported
+  to CallKit right away. iOS requires this for every VoIP push, including when
+  signed out or busy (the call is then ended immediately). The app connects to
+  Home Assistant while ringing, so the ringing stops ("answered elsewhere")
+  when another device answers first.
+- **Mac**: a time-sensitive notification. If the app is running it also rings
+  and opens the call window. **Answer** launches the app if needed. A
+  notification that arrives after the ring time (e.g. the Mac was asleep)
+  is ignored.
+- **Audio**: `AVAudioEngine` with voice processing (echo cancellation) and
+  16 kHz mono PCM both ways over the call WebSocket.
+
+## App Store checklist
+
+- **China**: Apple rejects apps that use CallKit in the China storefront.
+  Remove China from availability in App Store Connect.
+- **Review needs a working server**: a demo Home Assistant instance reachable from the
+  internet with the integration installed, a test user, and a short video
+  of a call. Explain in the review notes that the app needs Home Assistant.
+- **VoIP background mode**: every VoIP push shows a call (see above).
+- **Mac App Store**: the Mac build is sandboxed, with network client and
+  microphone only.
+- **Privacy**: you need a privacy policy URL. The relay receives push tokens and
+  IP addresses. Audio never touches your servers.
+- **Name and branding**: Home Assistant is a trademark of the Open Home
+  Foundation. Don't present the app as official. Check their brand guidelines.

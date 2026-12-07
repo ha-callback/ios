@@ -1,0 +1,23 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-15
+    strategy:
+      matrix:
+        destination:
+          - "generic/platform=iOS"
+          - "generic/platform=macOS"
+          - "generic/platform=visionOS"
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen
+      - name: Build (unsigned)
+        run: >
+          xcodebuild build -project AssistCall.xcodeproj -scheme AssistCall
+          -destination "${{ matrix.destination }}"
+          CODE_SIGNING_ALLOWED=NO
