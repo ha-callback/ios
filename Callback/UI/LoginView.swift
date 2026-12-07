@@ -2,7 +2,6 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var state: AppState
-    @State private var linkError: String?
     #if os(macOS)
     @EnvironmentObject private var calls: CallManager
     @Environment(\.openWindow) private var openWindow
@@ -18,16 +17,20 @@ struct RootView: View {
         .onOpenURL { url in
             // QR code scanned with the Camera app, or the link in Home
             // Assistant's pairing notification opened on this device.
-            Task {
-                do { try await state.pair(using: url.absoluteString) }
-                catch { linkError = error.localizedDescription }
+            Task { await state.pair(link: url.absoluteString) }
+        }
+        .overlay {
+            if state.pairing {
+                ProgressView("Pairing with Home Assistant…")
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .alert("Could not pair", isPresented: Binding(
-            get: { linkError != nil }, set: { if !$0 { linkError = nil } }
+        .alert("Couldn't pair", isPresented: Binding(
+            get: { state.pairingError != nil }, set: { if !$0 { state.pairingError = nil } }
         )) {
-            Button("OK") { linkError = nil }
-        } message: { Text(linkError ?? "") }
+            Button("OK") { state.pairingError = nil }
+        } message: { Text(state.pairingError ?? "") }
     }
 }
 
@@ -55,8 +58,9 @@ struct LoginView: View {
                 #endif
                 PasteButton(payloadType: String.self) { strings in
                     guard let link = strings.first else { return }
-                    Task { @MainActor in await pair(link.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                    Task { @MainActor in await state.pair(link: link.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 }
+                .disabled(state.pairing)
             } header: {
                 Text("Pair without a password")
             } footer: {
@@ -92,10 +96,7 @@ struct LoginView: View {
         .sheet(isPresented: $scanning) {
             QRScannerSheet { text in
                 scanning = false
-                Task {
-                    do { try await state.pair(using: text) }
-                    catch { self.error = error.localizedDescription }
-                }
+                Task { await state.pair(link: text) }
             }
         }
         #endif
@@ -107,11 +108,6 @@ struct LoginView: View {
         #else
         return "In Home Assistant open the Callback device and press \"New pairing code\". Open the link in the notification that appears on this device, or copy it and paste it here."
         #endif
-    }
-
-    private func pair(_ link: String) async {
-        do { try await state.pair(using: link) }
-        catch { self.error = error.localizedDescription }
     }
 
     @ViewBuilder
