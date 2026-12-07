@@ -1,37 +1,72 @@
+import CryptoKit
 import Foundation
+import Security
 
-/// One field of a Home Assistant login form (username, password, MFA code...).
-struct LoginField: Identifiable, Hashable {
-    let name: String
-    let required: Bool
-    let options: [(value: String, label: String)]  // non-empty for pickers
-    var id: String { name }
-    var isSecret: Bool { name.contains("password") }
-    var label: String {
-        switch name {
-        case "username": return "Username"
-        case "password": return "Password"
-        case "code": return "Two-factor code"
-        case "multi_factor_auth_module": return "Two-factor method"
-        default: return name.replacingOccurrences(of: "_", with: " ").capitalized
-        }
+/// Sign-in with Home Assistant's own login page ("Sign in with Home
+/// Assistant"), OAuth 2.0 authorization code flow with PKCE (S256):
+///
+/// - client_id: the server's origin plus "/"
+/// - redirect_uri: `<origin>/api/callback/oauth/redirect`, served by the
+///   Callback integration on the same host. Home Assistant accepts a
+///   redirect URI on the client_id's host without fetching anything, so this
+///   works offline and needs no hosted page. The endpoint forwards the result
+///   to `hacallback://auth-callback`, which the system sign-in sheet hands back.
+struct OAuthRequest {
+    let baseURL: URL
+    let authorizeURL: URL
+    let state: String
+    let codeVerifier: String
+
+    static let callbackScheme = "hacallback"
+
+    init(baseURL: URL) {
+        self.baseURL = baseURL
+        state = Self.randomString()
+        codeVerifier = Self.randomString()
+        let challenge = Self.base64URL(Data(SHA256.hash(data: Data(codeVerifier.utf8))))
+        var comps = URLComponents(url: baseURL.appending(path: "auth/authorize"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: LoginAPI.clientID(for: baseURL)),
+            URLQueryItem(name: "redirect_uri", value: LoginAPI.redirectURI(for: baseURL)),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+        ]
+        authorizeURL = comps.url!
     }
 
-    static func == (a: LoginField, b: LoginField) -> Bool { a.name == b.name }
-    func hash(into hasher: inout Hasher) { hasher.combine(name) }
+    /// 32 random bytes, base64url: 43 characters, valid as PKCE verifier.
+    private static func randomString() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return base64URL(Data(bytes))
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// Check the callback (state, error) and exchange the code for tokens.
+    func complete(with callback: URL) async throws -> HASession {
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        if let error = value("error") {
+            throw HTTPError(status: 0, message: value("error_description") ?? "Sign-in failed: \(error)")
+        }
+        guard value("state") == state else {
+            throw HTTPError(status: 0, message: "Sign-in response didn't match this request. Please try again.")
+        }
+        guard let code = value("code") else {
+            throw HTTPError(status: 0, message: "Home Assistant didn't return a sign-in code.")
+        }
+        return try await LoginAPI.exchange(code: code, verifier: codeVerifier, baseURL: baseURL)
+    }
 }
 
-enum LoginStep {
-    case form(flowID: String, fields: [LoginField], error: String?)
-    case done(HASession)
-}
-
-/// Native sign-in with Home Assistant's own login flow API
-/// (`/auth/login_flow` + `/auth/token`), so the user types their normal
-/// Home Assistant username and password. Supports MFA steps.
-///
-/// The client id is the server's own origin and the redirect URI sits on the
-/// same origin, which Home Assistant accepts without fetching anything.
 enum LoginAPI {
     static func clientID(for baseURL: URL) -> String {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
@@ -49,85 +84,32 @@ enum LoginAPI {
         return url
     }
 
-    static func start(baseURL: URL) async throws -> LoginStep {
-        let client = clientID(for: baseURL)
-        // Prefer the username/password provider, else whatever comes first.
-        let providers = try await HTTP.send(
-            baseURL.appending(path: "auth/providers"), method: "GET"
-        )
-        let list = (providers as? [String: Any])?["providers"] as? [[String: Any]]
-            ?? providers as? [[String: Any]] ?? []
-        let provider = list.first { $0["type"] as? String == "homeassistant" } ?? list.first
-        let handler: [Any] = [provider?["type"] as? String ?? "homeassistant",
-                              provider?["id"] ?? NSNull()]
-
-        let result = try await HTTP.send(
-            baseURL.appending(path: "auth/login_flow"),
-            json: [
-                "client_id": client,
-                "handler": handler,
-                "redirect_uri": client + "?auth_callback=1",
-            ]
-        )
-        return try await handle(result, baseURL: baseURL)
+    static func redirectURI(for baseURL: URL) -> String {
+        clientID(for: baseURL) + "api/callback/oauth/redirect"
     }
 
-    static func submit(baseURL: URL, flowID: String, values: [String: String]) async throws -> LoginStep {
-        var body: [String: Any] = values
-        body["client_id"] = clientID(for: baseURL)
-        let result = try await HTTP.send(
-            baseURL.appending(path: "auth/login_flow/\(flowID)"), json: body
-        )
-        return try await handle(result, baseURL: baseURL)
-    }
-
-    private static func handle(_ result: Any?, baseURL: URL) async throws -> LoginStep {
-        guard let dict = result as? [String: Any], let type = dict["type"] as? String else {
-            throw HTTPError(status: 0, message: "Unexpected login response")
-        }
-        switch type {
-        case "form":
-            let schema = dict["data_schema"] as? [[String: Any]] ?? []
-            let fields = schema.compactMap { item -> LoginField? in
-                guard let name = item["name"] as? String else { return nil }
-                var options: [(value: String, label: String)] = []
-                if let raw = item["options"] as? [[Any]] {
-                    options = raw.compactMap { pair -> (value: String, label: String)? in
-                        guard pair.count == 2 else { return nil }
-                        return (value: "\(pair[0])", label: "\(pair[1])")
-                    }
-                } else if let raw = item["options"] as? [String: String] {
-                    options = raw.map { (value: $0.key, label: $0.value) }
-                }
-                return LoginField(name: name, required: item["required"] as? Bool ?? true, options: options)
-            }
-            let errors = dict["errors"] as? [String: String] ?? [:]
-            let error = errors.values.first.map(describe)
-            return .form(flowID: dict["flow_id"] as? String ?? "", fields: fields, error: error)
-        case "create_entry":
-            guard let code = dict["result"] as? String else {
-                throw HTTPError(status: 0, message: "Login returned no code")
-            }
-            return .done(try await exchange(code: code, baseURL: baseURL))
-        default:
-            let reason = dict["reason"] as? String ?? type
-            throw HTTPError(status: 0, message: "Login stopped: \(reason)")
+    /// Check the server is reachable and runs a Callback integration with
+    /// "Sign in with Home Assistant" support, before opening the login page.
+    static func checkServer(baseURL: URL) async throws {
+        do {
+            _ = try await HTTP.send(baseURL.appending(path: "api/callback/oauth/redirect"), method: "GET")
+        } catch let error as HTTPError where error.status == 400 {
+            return  // installed: it answers 400 without a code
+        } catch let error as HTTPError where error.status == 404 {
+            throw HTTPError(status: 404, message:
+                "\(baseURL.host() ?? "This server") doesn't have the Callback integration, or it's older " +
+                "than 0.3.0. Install or update it from Marketplace.")
         }
     }
 
-    private static func describe(_ error: String) -> String {
-        switch error {
-        case "invalid_auth": return "Wrong username or password."
-        case "invalid_code": return "Wrong code."
-        default: return error.replacingOccurrences(of: "_", with: " ")
-        }
-    }
-
-    private static func exchange(code: String, baseURL: URL) async throws -> HASession {
+    static func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession {
         let client = clientID(for: baseURL)
         let result = try await HTTP.send(
             baseURL.appending(path: "auth/token"),
-            form: ["grant_type": "authorization_code", "code": code, "client_id": client]
+            form: [
+                "grant_type": "authorization_code", "code": code,
+                "client_id": client, "code_verifier": verifier,
+            ]
         )
         return try session(from: result, baseURL: baseURL, clientID: client, refreshToken: nil)
     }

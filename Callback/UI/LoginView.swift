@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 struct RootView: View {
@@ -15,6 +16,9 @@ struct RootView: View {
         .onAppear { calls.openCallWindow = { openWindow(id: CallWindowID.value) } }
         #endif
         .onOpenURL { url in
+            // "Sign in with Home Assistant" results go to the sign-in sheet,
+            // not here; ignore one that arrives anyway (e.g. a stale page).
+            guard url.host() != "auth-callback" else { return }
             // QR code scanned with the Camera app, or the link in Home
             // Assistant's pairing notification opened on this device.
             Task { await state.pair(link: url.absoluteString) }
@@ -36,14 +40,11 @@ struct RootView: View {
 
 struct LoginView: View {
     @EnvironmentObject private var state: AppState
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     @State private var serverText = "http://homeassistant.local:8123"
-    @State private var baseURL: URL?
-    @State private var flowID: String?
-    @State private var fields: [LoginField] = []
-    @State private var values: [String: String] = [:]
-    @State private var error: String?
-    @State private var busy = false
+    @State private var signingIn = false
+    @State private var signInError: String?
     @State private var scanning = false
 
     var body: some View {
@@ -55,43 +56,48 @@ struct LoginView: View {
                 } label: {
                     Label("Scan pairing QR code", systemImage: "qrcode.viewfinder")
                 }
+                .disabled(state.pairing || signingIn)
                 #endif
                 PasteButton(payloadType: String.self) { strings in
                     guard let link = strings.first else { return }
                     Task { @MainActor in await state.pair(link: link.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 }
-                .disabled(state.pairing)
+                .disabled(state.pairing || signingIn)
             } header: {
                 Text("Pair without a password")
             } footer: {
                 Text(pairingHelp)
             }
 
-            Section("Or sign in with your Home Assistant account") {
+            Section {
                 TextField("Server URL", text: $serverText)
                     .urlEntry()
-                    .disabled(flowID != nil)
-
-                ForEach(fields) { field in
-                    fieldView(field)
+                    .onSubmit { Task { await signIn() } }
+                Button {
+                    Task { await signIn() }
+                } label: {
+                    HStack {
+                        Label("Sign in with Home Assistant", systemImage: "person.badge.key")
+                        if signingIn {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
                 }
-
-                if let error {
-                    Text(error).foregroundStyle(.red)
-                }
-
-                Button(flowID == nil ? "Continue" : "Sign in") {
-                    Task { await next() }
-                }
-                .disabled(busy)
-
-                if flowID != nil {
-                    Button("Start over", role: .cancel) { reset() }
-                }
+                .disabled(signingIn || state.pairing)
+            } header: {
+                Text("Or sign in with your Home Assistant account")
+            } footer: {
+                Text("Opens your Home Assistant's own login page. Any login method it uses works, including two-factor authentication. Your password is never seen by this app.")
             }
         }
         .formStyle(.grouped)
         .navigationTitle("Callback")
+        .alert("Couldn't sign in", isPresented: Binding(
+            get: { signInError != nil }, set: { if !$0 { signInError = nil } }
+        )) {
+            Button("OK") { signInError = nil }
+        } message: { Text(signInError ?? "") }
         #if os(iOS)
         .sheet(isPresented: $scanning) {
             QRScannerSheet { text in
@@ -110,64 +116,34 @@ struct LoginView: View {
         #endif
     }
 
-    @ViewBuilder
-    private func fieldView(_ field: LoginField) -> some View {
-        let binding = Binding(
-            get: { values[field.name] ?? field.options.first?.value ?? "" },
-            set: { values[field.name] = $0 }
-        )
-        if !field.options.isEmpty {
-            Picker(field.label, selection: binding) {
-                ForEach(field.options.indices, id: \.self) { i in
-                    Text(field.options[i].label).tag(field.options[i].value)
-                }
-            }
-        } else if field.isSecret {
-            SecureField(field.label, text: binding).textContentType(.password)
-        } else {
-            TextField(field.label, text: binding)
-                .loginEntry(field.name)
+    /// OAuth sign-in on Home Assistant's own login page (see OAuthRequest).
+    private func signIn() async {
+        guard !signingIn else { return }
+        guard let url = LoginAPI.normalize(serverText) else {
+            signInError = "Enter your Home Assistant URL, for example http://homeassistant.local:8123"
+            return
         }
-    }
-
-    private func reset() {
-        flowID = nil
-        fields = []
-        values = [:]
-        error = nil
-    }
-
-    private func next() async {
-        busy = true
-        defer { busy = false }
-        error = nil
+        signingIn = true
+        defer { signingIn = false }
         do {
-            let step: LoginStep
-            if let flowID, let baseURL {
-                var submitted = values
-                for field in fields where submitted[field.name] == nil {
-                    submitted[field.name] = field.options.first?.value ?? ""
-                }
-                step = try await LoginAPI.submit(baseURL: baseURL, flowID: flowID, values: submitted)
-            } else {
-                guard let url = LoginAPI.normalize(serverText) else {
-                    error = "Enter your Home Assistant URL"
-                    return
-                }
-                baseURL = url
-                step = try await LoginAPI.start(baseURL: url)
-            }
-            switch step {
-            case let .form(id, newFields, message):
-                if newFields != fields { values = [:] }
-                flowID = id
-                fields = newFields
-                error = message
-            case let .done(session):
-                await state.signedIn(session)
-            }
+            try await LoginAPI.checkServer(baseURL: url)
+            let request = OAuthRequest(baseURL: url)
+            // Ephemeral: no "wants to use ... to sign in" prompt, and nothing
+            // is shared with Safari. Password managers still fill the form.
+            let callback = try await webAuthenticationSession.authenticate(
+                using: request.authorizeURL,
+                callbackURLScheme: OAuthRequest.callbackScheme,
+                preferredBrowserSession: .ephemeral
+            )
+            await state.signedIn(try await request.complete(with: callback))
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            return  // the user closed the sheet
+        } catch is URLError {
+            signInError = "Couldn't reach Home Assistant at \(url.host() ?? serverText). If that's a local " +
+                "address, connect this device to the same network (and allow Local Network access for " +
+                "Callback in Settings); away from home, use your remote URL."
         } catch {
-            self.error = error.localizedDescription
+            signInError = error.localizedDescription
         }
     }
 }
@@ -182,17 +158,6 @@ private extension View {
         self.keyboardType(.URL)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-        #endif
-    }
-
-    @ViewBuilder
-    func loginEntry(_ name: String) -> some View {
-        #if os(macOS)
-        let type: NSTextContentType? = name == "username" ? .username : name == "code" ? .oneTimeCode : nil
-        self.autocorrectionDisabled().textContentType(type)
-        #else
-        let type: UITextContentType? = name == "username" ? .username : name == "code" ? .oneTimeCode : nil
-        self.textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(type)
         #endif
     }
 }

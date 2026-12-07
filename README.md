@@ -12,9 +12,13 @@ One multiplatform SwiftUI target (no Mac Catalyst):
 | Apple Vision Pro | visionOS 1 | CallKit |
 | Mac (native) | macOS 14 | A time-sensitive notification with **Answer** / **Decline** buttons, plus the app's own call window. macOS has no CallKit or VoIP push. |
 
-Sign-in: Home Assistant username and password (with two-factor), the pairing QR
-code (iPhone and iPad camera), or the pairing link from Home Assistant's
-notification (any device; **Paste pairing link** also works).
+Sign-in: **Sign in with Home Assistant** opens Home Assistant's own login page
+in the system sign-in sheet (OAuth with PKCE), so every login method it supports
+works, including two-factor authentication, and the app never sees your
+password. Needs the Callback integration 0.3.0 or newer. Alternatively, pair
+without a password: scan the pairing QR code (iPhone, iPad), or open the
+pairing link from Home Assistant's notification (any device; **Paste pairing
+link** also works).
 
 Implements the integration's protocol spec (`spec/openapi.yaml` and
 `spec/asyncapi.yaml` in ha-callback/integration) and the relay API (ha-callback/relay).
