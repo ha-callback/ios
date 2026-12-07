@@ -10,6 +10,8 @@ struct CallRecord: Codable, Identifiable, Equatable {
         /// "assistant" (Home Assistant) or "user" (the person on the phone).
         let role: String
         let text: String
+        /// Bytes of saved audio for this line (sealed AAC), or nil if none.
+        var audioBytes: Int?
     }
 
     let id: UUID
@@ -22,6 +24,10 @@ struct CallRecord: Codable, Identifiable, Equatable {
     var info: CallInfo?
 
     var duration: TimeInterval? { endedAt.map { $0.timeIntervalSince(startedAt) } }
+
+    /// Saved audio for the whole call, in bytes.
+    var audioBytes: Int { lines.reduce(0) { $0 + ($1.audioBytes ?? 0) } }
+    var linesWithAudio: Int { lines.filter { $0.audioBytes != nil }.count }
 
     /// Whether the person on the phone said anything.
     var userSpoke: Bool {
@@ -143,23 +149,37 @@ struct FileCallHistoryStore: CallHistoryStore {
 }
 
 /// Records each call (caller, start, end and transcript) by watching the
-/// call manager, and keeps the most recent ones.
+/// call manager, and keeps the most recent ones. With "Save call audio" on,
+/// each line's audio is kept too (see CallAudioStore).
 @MainActor
 final class CallHistory: ObservableObject {
     /// Finished calls, newest first.
     @Published private(set) var records: [CallRecord]
     /// The call in progress, if any.
     @Published private(set) var current: CallRecord?
+    /// Keep each call's audio (a setting, on by default). Switching it off
+    /// stops saving; audio already saved goes when its call is deleted.
+    @Published var savesCallAudio: Bool {
+        didSet { settings.savesCallAudio = savesCallAudio }
+    }
 
     static let limit = 100
 
     private let store: CallHistoryStore
+    private let audio: CallAudioStore
+    private let settings: DeviceSettings
     private let now: () -> Date
     private var subscriptions: Set<AnyCancellable> = []
+    /// Audio paired with lines of the call in progress, by line index.
+    private var currentAudio: [Int: RecordedAudio] = [:]
 
-    init(calls: CallManager, store: CallHistoryStore, now: @escaping () -> Date = Date.init) {
+    init(calls: CallManager, store: CallHistoryStore, audio: CallAudioStore, settings: DeviceSettings,
+         now: @escaping () -> Date = Date.init) {
         self.store = store
+        self.audio = audio
+        self.settings = settings
         self.now = now
+        savesCallAudio = settings.savesCallAudio
         records = store.load()
         // @Published sends the new value as it's set, on the main thread.
         calls.$activeCaller
@@ -171,10 +191,22 @@ final class CallHistory: ObservableObject {
         calls.$callInfo
             .sink { [weak self] info in MainActor.assumeIsolated { self?.current?.info = info ?? self?.current?.info } }
             .store(in: &subscriptions)
+        calls.$lineAudio
+            .sink { [weak self] audio in MainActor.assumeIsolated { self?.currentAudio = audio } }
+            .store(in: &subscriptions)
     }
 
     convenience init(_ resolver: DependencyContainer) {
-        self.init(calls: resolver.resolveRequired(), store: resolver.resolveRequired())
+        self.init(calls: resolver.resolveRequired(), store: resolver.resolveRequired(),
+                  audio: resolver.resolveRequired(), settings: resolver.resolveRequired())
+    }
+
+    /// Saved audio for all calls, in bytes.
+    var totalAudioBytes: Int { records.reduce(0) { $0 + $1.audioBytes } }
+
+    /// A line's saved audio, as .m4a bytes.
+    func audio(for line: CallRecord.Line) -> Data? {
+        line.audioBytes == nil ? nil : audio.load(line.id)
     }
 
     /// A finished call, or the one in progress.
@@ -183,6 +215,7 @@ final class CallHistory: ObservableObject {
     }
 
     func delete(at offsets: IndexSet) {
+        deleteAudio(of: offsets.map { records[$0] })
         records.remove(atOffsets: offsets)
         store.save(records)
     }
@@ -190,6 +223,12 @@ final class CallHistory: ObservableObject {
     func clear() {
         records = []
         store.save(records)
+        audio.deleteAll()
+    }
+
+    private func deleteAudio(of removed: [CallRecord]) {
+        let ids = removed.flatMap { $0.lines.filter { $0.audioBytes != nil }.map(\.id) }
+        if !ids.isEmpty { audio.delete(ids) }
     }
 
     private func callerChanged(_ caller: String?) {
@@ -198,12 +237,46 @@ final class CallHistory: ObservableObject {
             current = CallRecord(id: UUID(), caller: caller, startedAt: now(), lines: [])
         } else if var finished = current {
             current = nil
+            let heard = currentAudio
+            currentAudio = [:]
             // Nothing to look back on if they didn't say anything.
             guard finished.userSpoke else { return }
             finished.endedAt = now()
             records.insert(finished, at: 0)
-            if records.count > Self.limit { records.removeLast(records.count - Self.limit) }
+            if records.count > Self.limit {
+                deleteAudio(of: Array(records[Self.limit...]))
+                records.removeLast(records.count - Self.limit)
+            }
             store.save(records)
+            if savesCallAudio { saveAudio(heard, of: finished) }
+        }
+    }
+
+    /// Encode and seal the call's audio off the main thread, then note
+    /// which lines have it.
+    private func saveAudio(_ heard: [Int: RecordedAudio], of record: CallRecord) {
+        let clips = heard.compactMap { index, clip in
+            record.lines.indices.contains(index) ? (record.lines[index].id, clip) : nil
+        }
+        guard !clips.isEmpty else { return }
+        let audio = audio
+        Task.detached(priority: .utility) {
+            var saved: [UUID: Int] = [:]
+            for (id, clip) in clips {
+                saved[id] = audio.save(clip, for: id)
+            }
+            await MainActor.run { [weak self] in
+                guard let self else { return audio.delete(Array(saved.keys)) }
+                guard let index = self.records.firstIndex(where: { $0.id == record.id }) else {
+                    return audio.delete(Array(saved.keys))  // deleted meanwhile
+                }
+                for i in self.records[index].lines.indices {
+                    if let bytes = saved[self.records[index].lines[i].id] {
+                        self.records[index].lines[i].audioBytes = bytes
+                    }
+                }
+                self.store.save(self.records)
+            }
         }
     }
 

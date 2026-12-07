@@ -42,6 +42,9 @@ extension DependencyContainer {
         resolver.register(CallHistoryStore.self, registration: .singleton) {
             InMemoryCallHistoryStore(records: callHistory)
         }
+        resolver.register(CallAudioStore.self, registration: .singleton) {
+            InMemoryCallAudioStore()
+        }
         return resolver
     }
 }

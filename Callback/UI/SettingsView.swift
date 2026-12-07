@@ -7,6 +7,7 @@ struct SettingsView: View {
     private let resolver: DependencyContainer
     @ObservedObject private var state: AppState
     @ObservedObject private var calls: CallManager
+    @ObservedObject private var history: CallHistory
     @State private var showingDebug = false
     @State private var confirmingSignOut = false
 
@@ -14,6 +15,7 @@ struct SettingsView: View {
         self.resolver = resolver
         state = resolver.resolveRequired()
         calls = resolver.resolveRequired()
+        history = resolver.resolveRequired()
     }
 
     var body: some View {
@@ -36,6 +38,18 @@ struct SettingsView: View {
                 #else
                 Text("Use the entity ID to call this phone from automations. With \"Show calls in Recents\" on, calls with Home Assistant appear in the Phone app.")
                 #endif
+            }
+
+            Section {
+                Toggle("Save call audio", isOn: $history.savesCallAudio)
+                if history.totalAudioBytes > 0 {
+                    LabeledContent("Saved audio", value: ByteCountFormatter.string(
+                        fromByteCount: Int64(history.totalAudioBytes), countStyle: .file))
+                }
+            } header: {
+                Text("Calls")
+            } footer: {
+                Text("Keeps a recording of what's said on each call, encrypted and on this device only, so you can tap a line in Calls to hear it again. Recordings are deleted with their call.")
             }
 
             Section("Home Assistant") {

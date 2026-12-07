@@ -114,10 +114,37 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
                     off in Settings; tapping one
                     just opens the app: INStartCallIntent not handled yet),
                     MacCallManager (macOS call window),
-                    CallSession (the WebSocket protocol), CallAudio (engine)
+                    CallSession (the WebSocket protocol; reports CallActivity
+                    listening/speaking; pairs audio with transcript lines by role:
+                    each audio_start..audio_end clip = one assistant line, each
+                    listen..stop_listening window = one user line, whichever arrives
+                    first waits, a window with no transcript is dropped at the next
+                    listen), CallAudio (engine),
+                    CallAudioStore (RecordedAudio → AAC .m4a, sealed per line with the
+                    history key in Application Support/call-audio), ClipPlayer
+                    (AVAudioPlayer replay of one line; stops without releasing the
+                    audio session when a call starts)
 Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
                     LoginView + LoginViewModel (scan QR / log in with HA),
-                    HomeView ("Call home"), SessionsView (call history),
+                    HomeView ("Call home"), CallsView (the Calls tab: call history; a call's
+                    screen shows saved-audio stats at the top and lines with audio
+                    play when tapped, with a bar under the bubble from ClipPlayer.progress; CallHistory saves audio only when Settings →
+                    "Save call audio" is on (default on, `saves_call_audio`), after
+                    the call ends, off the main thread; deleting a call, Clear,
+                    the 100-call limit and sign-out delete its audio),
+                    InCallView (iOS/visionOS: full screen cover on SignedInView; green
+                    pulsing mic "Listening" / orange spinner "Speaking" from
+                    CallManager.activity; an orange determinate bar under the line
+                    being read out, from CallManager.speech (SpeechProgress: start
+                    time + seconds received, estimated by the clock, capped at 95%
+                    until the clip's audio_end, then the line's index once the clip
+                    and transcript pair up);
+                    while activeCaller is set; elapsed time from connectedAt,
+                    live transcript, Mute via CXSetMutedCallAction so CallKit's
+                    screen agrees, Speaker (iPhone only) via
+                    overrideOutputAudioPort, applied at didActivate if chosen
+                    earlier and kept in sync from route changes; closes when
+                    the call ends),
                     SettingsView ("This device" card with name, "Show calls in
                     Recents" switch (iOS/visionOS, default on) +
                     satellite entity ID from registration, then server/status card, sign out; trailing Debug button → DebugView with

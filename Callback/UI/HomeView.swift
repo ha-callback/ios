@@ -64,7 +64,7 @@ struct HomeView: View {
 
     private var caption: String {
         if let caller = calls.activeCaller {
-            return "On a call with \(caller). What's said appears in Sessions."
+            return "On a call with \(caller). What's said appears in Calls."
         }
         return "Talk to your Home Assistant's assistant. Ask anything it can do, like \"How many lights are on?\" The call stays open until you hang up or stay quiet."
     }

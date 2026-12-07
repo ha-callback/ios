@@ -1,14 +1,16 @@
 import SwiftDependencyInjection
 import SwiftUI
 
-/// The Sessions tab: past calls with Home Assistant, newest first, and the
+/// The Calls tab: past calls with Home Assistant, newest first, and the
 /// call in progress.
-struct SessionsView: View {
+struct CallsView: View {
     @ObservedObject private var history: CallHistory
+    @ObservedObject private var calls: CallManager
     @State private var confirmingClear = false
 
     init(_ resolver: DependencyContainer) {
         history = resolver.resolveRequired()
+        calls = resolver.resolveRequired()
     }
 
     var body: some View {
@@ -23,9 +25,9 @@ struct SessionsView: View {
                 list
             }
         }
-        .navigationTitle("Sessions")
+        .navigationTitle("Calls")
         .navigationDestination(for: CallRecord.ID.self) { id in
-            SessionDetailView(history: history, id: id)
+            CallDetailView(history: history, calls: calls, id: id)
         }
         .toolbar {
             if !history.records.isEmpty {
@@ -33,11 +35,11 @@ struct SessionsView: View {
                     Button("Clear", role: .destructive) { confirmingClear = true }
                         // On the button, so the popover points at it.
                         .confirmationDialog(
-                            "Delete all sessions?", isPresented: $confirmingClear, titleVisibility: .visible
+                            "Delete all calls?", isPresented: $confirmingClear, titleVisibility: .visible
                         ) {
                             Button("Delete All", role: .destructive) { history.clear() }
                         } message: {
-                            Text("What was said on past calls is removed from this device.")
+                            Text("What was said on past calls, and any saved audio, is removed from this device.")
                         }
                 }
             }
@@ -49,7 +51,7 @@ struct SessionsView: View {
             if let current = history.current {
                 Section("Now") {
                     NavigationLink(value: current.id) {
-                        SessionRow(record: current, live: true)
+                        CallRow(record: current, live: true)
                     }
                 }
             }
@@ -57,7 +59,7 @@ struct SessionsView: View {
                 Section("Earlier") {
                     ForEach(history.records) { record in
                         NavigationLink(value: record.id) {
-                            SessionRow(record: record, live: false)
+                            CallRow(record: record, live: false)
                         }
                     }
                     .onDelete { history.delete(at: $0) }
@@ -68,7 +70,7 @@ struct SessionsView: View {
 }
 
 /// A call in the list: who, when, how long, and how it started.
-private struct SessionRow: View {
+private struct CallRow: View {
     let record: CallRecord
     let live: Bool
 
@@ -98,16 +100,19 @@ private struct SessionRow: View {
     private var summary: String {
         var parts: [String] = []
         if let info = record.info { parts.append(info.triggerDescription) }
-        if let duration = record.duration { parts.append(SessionDetailView.format(duration)) }
+        if let duration = record.duration { parts.append(CallDetailView.format(duration)) }
         parts.append(record.lines.first?.text ?? "Nothing was said.")
         return parts.joined(separator: " · ")
     }
 }
 
-/// What was said on one call, as a conversation.
-struct SessionDetailView: View {
+/// What was said on one call, as a conversation. With saved audio, tap a
+/// line to hear it again.
+struct CallDetailView: View {
     @ObservedObject var history: CallHistory
+    @ObservedObject var calls: CallManager
     let id: CallRecord.ID
+    @StateObject private var player = ClipPlayer()
 
     var body: some View {
         Group {
@@ -115,12 +120,17 @@ struct SessionDetailView: View {
                 transcript(record)
                     .navigationTitle(record.caller)
             } else {
-                ContentUnavailableView("Session deleted", systemImage: "trash")
+                ContentUnavailableView("Call deleted", systemImage: "trash")
             }
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .onDisappear { player.stop() }
+        // A call takes over the audio.
+        .onChange(of: calls.activeCaller != nil) { _, onCall in
+            if onCall { player.stop(releaseAudio: false) }
+        }
     }
 
     private func transcript(_ record: CallRecord) -> some View {
@@ -130,6 +140,7 @@ struct SessionDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
+                AudioCard(record: record, totalBytes: history.totalAudioBytes, live: history.current?.id == record.id)
                 if let info = record.info {
                     InfoCard(info: info)
                 }
@@ -140,7 +151,9 @@ struct SessionDetailView: View {
                         .padding(.top, 24)
                 }
                 ForEach(record.lines) { line in
-                    Bubble(line: line)
+                    Bubble(line: line, player: player) {
+                        player.toggle(line.id, audio: history.audio(for: line))
+                    }
                 }
             }
             .padding()
@@ -190,15 +203,57 @@ struct SessionDetailView: View {
         }
     }
 
+    /// How much audio this call kept, and all calls together.
+    private struct AudioCard: View {
+        let record: CallRecord
+        let totalBytes: Int
+        let live: Bool
+
+        var body: some View {
+            Label(text, systemImage: record.linesWithAudio > 0 ? "waveform" : "waveform.slash")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        }
+
+        private var text: String {
+            if live { return "Audio is saved when the call ends, if \"Save call audio\" is on." }
+            guard record.linesWithAudio > 0 else { return "No audio saved for this call." }
+            let lines = record.linesWithAudio == 1 ? "1 line" : "\(record.linesWithAudio) lines"
+            return "Audio saved for \(lines): \(bytes(record.audioBytes)). All calls: \(bytes(totalBytes)). Tap a line to play it."
+        }
+
+        private func bytes(_ count: Int) -> String {
+            ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
+        }
+    }
+
     private struct Bubble: View {
         let line: CallRecord.Line
+        @ObservedObject var player: ClipPlayer
+        let play: () -> Void
+
+        private var playing: Bool { player.playing == line.id }
 
         private var fromCaller: Bool { line.role == "user" }
+        private var hasAudio: Bool { line.audioBytes != nil }
 
         var body: some View {
             HStack {
                 if fromCaller { Spacer(minLength: 48) }
-                Text(line.text)
+                Button(action: play) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(line.text)
+                            .multilineTextAlignment(.leading)
+                        if hasAudio {
+                            Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
+                                .symbolEffect(.pulse, isActive: playing)
+                                .foregroundStyle(fromCaller ? Color.white.opacity(0.9) : Color.accentColor)
+                        }
+                    }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .foregroundStyle(fromCaller ? Color.white : Color.primary)
@@ -206,15 +261,36 @@ struct SessionDetailView: View {
                         fromCaller ? Color.blue : Color.secondary.opacity(0.15),
                         in: RoundedRectangle(cornerRadius: 18)
                     )
+                    .overlay {
+                        if playing {
+                            RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 2)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                // The bar sits under the bubble, as wide as it.
+                .padding(.bottom, playing ? 12 : 0)
+                .overlay(alignment: .bottom) {
+                    if playing {
+                        TimelineView(.animation) { _ in
+                            ProgressView(value: player.progress)
+                        }
+                        .padding(.horizontal, 8)
+                        .accessibilityLabel("Playing")
+                    }
+                }
+                .animation(.easeInOut(duration: 0.2), value: playing)
+                .disabled(!hasAudio)
+                .accessibilityHint(hasAudio ? (playing ? "Stops playing" : "Plays what was said") : "")
                 if !fromCaller { Spacer(minLength: 48) }
             }
         }
     }
 }
 
-#Preview("Sessions") {
+#Preview("Calls") {
     NavigationStack {
-        SessionsView(.forPreview())
+        CallsView(.forPreview())
     }
 }
 
@@ -227,20 +303,20 @@ struct SessionDetailView: View {
     )
     _ = resolver.resolveRequired(CallHistory.self)
     return NavigationStack {
-        SessionsView(resolver)
+        CallsView(resolver)
     }
 }
 
-#Preview("No sessions") {
+#Preview("No calls") {
     NavigationStack {
-        SessionsView(.forPreview(callHistory: []))
+        CallsView(.forPreview(callHistory: []))
     }
 }
 
-#Preview("Session") {
+#Preview("Call") {
     let resolver = DependencyContainer.forPreview()
     let history = resolver.resolveRequired(CallHistory.self)
     return NavigationStack {
-        SessionDetailView(history: history, id: history.records[0].id)
+        CallDetailView(history: history, calls: resolver.resolveRequired(), id: history.records[0].id)
     }
 }

@@ -6,6 +6,35 @@ enum CallEndReason {
     case remoteEnded, failed, unanswered, answeredElsewhere
 }
 
+/// What the call is doing now, for the call screen.
+enum CallActivity: Equatable {
+    case idle
+    /// The microphone is open for Home Assistant.
+    case listening
+    /// Playing what Home Assistant says (or media it sent).
+    case speaking
+}
+
+/// How far Home Assistant's current clip has been read out, for a
+/// progress bar under its line.
+struct SpeechProgress: Equatable {
+    /// The transcript line being read out, once it's known.
+    var lineIndex: Int?
+    /// When the clip started playing; nil until its first audio arrives.
+    var startedAt: Date?
+    /// Seconds of audio received so far: the clip's full length once `complete`.
+    var seconds: Double
+    var complete: Bool
+
+    /// 0...1 at the given time. While the clip is still arriving its length
+    /// isn't final, so this stops short of the end until it is.
+    func fraction(at now: Date) -> Double {
+        guard let startedAt, seconds > 0 else { return 0 }
+        let value = now.timeIntervalSince(startedAt) / seconds
+        return min(max(value, 0), complete ? 1 : 0.95)
+    }
+}
+
 /// One call: the WebSocket to Home Assistant plus the audio engine.
 /// See custom_components/callback/call.py for the protocol.
 /// All methods except the capture callback run on the main queue.
@@ -25,6 +54,13 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     var onCallInfo: ((CallInfo) -> Void)?
     /// Answered and connected: Home Assistant is about to speak.
     var onConnected: (() -> Void)?
+    /// The audio for a line of the transcript (its index in the order the
+    /// lines arrived): Home Assistant's clip, or what the microphone heard.
+    var onLineAudio: ((_ lineIndex: Int, RecordedAudio) -> Void)?
+    /// Listening, speaking or neither; on the main queue.
+    var onActivity: ((CallActivity) -> Void)?
+    /// Progress through the clip being read out (nil when none); on the main queue.
+    var onSpeech: ((SpeechProgress?) -> Void)?
 
     private(set) var answered = false
     var muted = false
@@ -43,6 +79,35 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     // Clip currently arriving: Home Assistant's id, the player's handle
     // (nil if it's being skipped), and bytes received so far.
     private var incoming: (id: Int, handle: Int?, bytes: Int)?
+
+    // Pairing audio with transcript lines, by role. Each clip Home Assistant
+    // sends is one assistant line; each listening window is one user line.
+    // Whichever comes first waits for the other. A listening window with no
+    // transcript (nothing said) is dropped when the next one starts.
+    private var incomingAudio: RecordedAudio?
+    private var lineCount = 0
+    private var lineWaitingForAudio: [String: Int] = [:]
+    private var audioWaitingForLine: [String: RecordedAudio] = [:]
+    private var heard = Data()
+    /// Clips and media queued to play; speaking while above zero.
+    private var playingCount = 0
+    private var activity = CallActivity.idle
+
+    // Clips queued to play, in order, for the progress bar. The first is
+    // playing (clips play one after another); its start is when its audio
+    // first arrived or when the clip before it finished.
+    private struct Spoken {
+        let id: Int
+        let bytesPerSecond: Double
+        var seconds = 0.0
+        var complete = false
+        var startedAt: Date?
+        var lineIndex: Int?
+    }
+    private var spoken: [Spoken] = []
+    /// The clip whose audio waits in audioWaitingForLine["assistant"].
+    private var waitingClipID: Int?
+    private var speech: SpeechProgress?  // microphone audio this listening window (guarded by listeningLock)
 
     private let listeningLock = NSLock()
     private var _listening = false
@@ -75,6 +140,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             }
             if first { DispatchQueue.main.async { self.log("first microphone audio sent (\(data.count) bytes)") } }
             self.socket?.send(.data(data)) { _ in }
+            if self.listening { self.listeningLock.withLock { self.heard.append(data) } }
         }
         audio.onLog = { [weak self] message in
             DispatchQueue.main.async { self?.log(message) }
@@ -176,6 +242,10 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         debugLog.log("call \(callID.prefix(6))", "teardown, microphone bytes sent=\(micBytes)")
         finished = true
         listening = false
+        playingCount = 0
+        updateActivity()
+        spoken = []
+        updateSpeech()
         audio.stop()
         closeSocket()
     }
@@ -254,6 +324,8 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                     // Play each piece as it arrives.
                     if let handle = self.incoming?.handle { self.audio.appendStream(handle, pcm: data) }
                     self.incoming?.bytes += data.count
+                    self.incomingAudio?.pcm.append(data)
+                    if let id = self.incoming?.id { self.received(data.count, clip: id) }
                     self.receive()
                 case .success:
                     self.receive()
@@ -285,6 +357,11 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             let rate = (msg["rate"] as? NSNumber)?.doubleValue ?? 16000
             let channels = msg["channels"] as? Int ?? 1
             incoming = (id, audio.beginStream(rate: rate, channels: channels, label: "clip \(id)"), 0)
+            incomingAudio = RecordedAudio(pcm: Data(), rate: rate, channels: channels)
+            if incoming?.handle != nil {
+                startedPlaying()
+                spoken.append(Spoken(id: id, bytesPerSecond: rate * Double(2 * max(channels, 1))))
+            }
             log("receiving clip \(id): rate=\(Int(rate)) channels=\(channels)")
         case "audio_end":
             guard let item = incoming, item.id == id else {
@@ -293,9 +370,14 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             }
             incoming = nil
             log("clip \(id) received: \(item.bytes) bytes")
+            clipFinished(id: id)
+            if let i = spoken.firstIndex(where: { $0.id == id }) { spoken[i].complete = true }
+            updateSpeech()
             guard let handle = item.handle else { return played(id) }
             audio.endStream(handle) { [weak self] in
                 self?.log("clip \(id) played")
+                self?.stoppedPlaying()
+                self?.clipPlayed(id)
                 self?.played(id)
             }
         case "tone":
@@ -304,13 +386,17 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             audio.play(tone: tone) { [weak self] in self?.played(id) }
         case "play_url":
             log("media to play: \(msg["url"] as? String ?? "")")
+            startedPlaying()
             playURL(msg["url"] as? String ?? "", id: id)
         case "listen":
             let tone = msg["tone"] as? Bool ?? true
             log("listening (tone=\(tone), microphone connected=\(audio.microphoneReady))")
             audio.microphoneNeeded()
             if tone { audio.play(tone: .listen) {} }
+            listeningLock.withLock { heard = Data() }
+            audioWaitingForLine["user"] = nil
             listening = true
+            updateActivity()
         case "stream_mic":
             let enabled = msg["enabled"] as? Bool ?? false
             log("stream microphone for the whole call: \(enabled)")
@@ -318,15 +404,29 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             streamMic = enabled
         case "stop_playback":
             log("Home Assistant heard you: stopping playback")
+            let interrupted = incoming?.id
             incoming = nil
+            clipFinished(id: interrupted)  // what arrived before the interruption
             audio.stopPlayback()
+            playingCount = 0
+            updateActivity()
+            spoken = []
+            updateSpeech()
         case "stop_listening":
             let micBytes = listeningLock.withLock { _micBytesSent }
             log("stop listening (microphone bytes sent so far=\(micBytes))")
             listening = false
+            updateActivity()
+            let pcm = listeningLock.withLock { () -> Data in
+                defer { heard = Data() }
+                return heard
+            }
+            if !pcm.isEmpty { audioReady(RecordedAudio(pcm: pcm, rate: 16000, channels: 1), role: "user") }
         case "transcript":
             log("transcript \(msg["role"] as? String ?? ""): \(msg["text"] as? String ?? "")")
-            onTranscript?(msg["role"] as? String ?? "", msg["text"] as? String ?? "")
+            let role = msg["role"] as? String ?? ""
+            onTranscript?(role, msg["text"] as? String ?? "")
+            lineArrived(role: role)
         case "call_info":
             guard let info = CallInfo(message: msg) else { return }
             log("call info: \(info.trigger), assistant \(info.assistant?.name ?? "unknown")")
@@ -344,6 +444,94 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    // MARK: Activity
+
+    private func startedPlaying() {
+        playingCount += 1
+        updateActivity()
+    }
+
+    private func stoppedPlaying() {
+        playingCount = max(0, playingCount - 1)
+        updateActivity()
+    }
+
+    /// Speaking wins: with barge-in the microphone is open while Home
+    /// Assistant talks.
+    private func updateActivity() {
+        let now: CallActivity = playingCount > 0 ? .speaking : (listening ? .listening : .idle)
+        guard now != activity else { return }
+        activity = now
+        onActivity?(now)
+    }
+
+    // MARK: Audio for each line
+
+    private func clipFinished(id: Int?) {
+        guard let clip = incomingAudio else { return }
+        incomingAudio = nil
+        if !clip.pcm.isEmpty { audioReady(clip, role: "assistant", clipID: id) }
+    }
+
+    private func audioReady(_ clip: RecordedAudio, role: String, clipID: Int? = nil) {
+        if let index = lineWaitingForAudio.removeValue(forKey: role) {
+            onLineAudio?(index, clip)
+            setLine(index, forClip: clipID)
+        } else {
+            audioWaitingForLine[role] = clip
+            if role == "assistant" { waitingClipID = clipID }
+        }
+    }
+
+    private func lineArrived(role: String) {
+        let index = lineCount
+        lineCount += 1
+        if let clip = audioWaitingForLine.removeValue(forKey: role) {
+            onLineAudio?(index, clip)
+            if role == "assistant" {
+                setLine(index, forClip: waitingClipID)
+                waitingClipID = nil
+            }
+        } else {
+            lineWaitingForAudio[role] = index
+        }
+        updateSpeech()
+    }
+
+    // MARK: Read-out progress
+
+    private func received(_ bytes: Int, clip id: Int) {
+        guard let i = spoken.firstIndex(where: { $0.id == id }) else { return }
+        spoken[i].seconds += Double(bytes) / spoken[i].bytesPerSecond
+        if i == 0 && spoken[i].startedAt == nil { spoken[i].startedAt = Date() }
+        updateSpeech()
+    }
+
+    private func clipPlayed(_ id: Int) {
+        spoken.removeAll { $0.id == id }
+        if !spoken.isEmpty, spoken[0].startedAt == nil, spoken[0].seconds > 0 { spoken[0].startedAt = Date() }
+        updateSpeech()
+    }
+
+    private func setLine(_ index: Int, forClip id: Int?) {
+        guard let id, let i = spoken.firstIndex(where: { $0.id == id }) else { return }
+        spoken[i].lineIndex = index
+        updateSpeech()
+    }
+
+    private func updateSpeech() {
+        var now: SpeechProgress?
+        if let head = spoken.first {
+            // A line that arrived while its clip is still coming is that clip's.
+            let line = head.lineIndex ?? (head.id == incoming?.id ? lineWaitingForAudio["assistant"] : nil)
+            now = SpeechProgress(lineIndex: line, startedAt: head.startedAt, seconds: head.seconds,
+                                 complete: head.complete)
+        }
+        guard now != speech else { return }
+        speech = now
+        onSpeech?(now)
+    }
+
     private func playURL(_ path: String, id: Int) {
         Task { @MainActor in
             do {
@@ -355,10 +543,12 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                 try? FileManager.default.moveItem(at: tmp, to: file)
                 audio.play(file: file) { [weak self] in
                     try? FileManager.default.removeItem(at: file)
+                    self?.stoppedPlaying()
                     self?.played(id)
                 }
             } catch {
                 log("could not play \(path): \(error.localizedDescription)")
+                stoppedPlaying()
                 played(id)
             }
         }

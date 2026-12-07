@@ -18,6 +18,12 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     @Published private(set) var activeCaller: String?
     @Published private(set) var phase: Phase?
     @Published private(set) var transcript: [Line] = []
+    /// Audio for lines of `transcript`, by index, as it's paired up.
+    @Published private(set) var lineAudio: [Int: RecordedAudio] = [:]
+    /// Listening or speaking, for the call window.
+    @Published private(set) var activity = CallActivity.idle
+    /// Progress through what Home Assistant is reading out.
+    @Published private(set) var speech: SpeechProgress?
     @Published private(set) var callInfo: CallInfo?
     @Published var muted = false {
         didSet { session?.muted = muted }
@@ -109,11 +115,23 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         session.onCallInfo = { [weak self] info in
             self?.callInfo = info
         }
+        session.onLineAudio = { [weak self] index, audio in
+            self?.lineAudio[index] = audio
+        }
+        session.onActivity = { [weak self] activity in
+            self?.activity = activity
+        }
+        session.onSpeech = { [weak self] speech in
+            self?.speech = speech
+        }
         session.onConnected = { [weak self] in self?.phase = .active }
         self.session = session
         notificationID = notification.request.identifier
         activeCaller = caller
         transcript = []
+        lineAudio = [:]
+        activity = .idle
+        speech = nil
         callInfo = nil
         muted = false
         phase = .ringing
@@ -141,10 +159,22 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
                 session.onCallInfo = { [weak self] info in
                     self?.callInfo = info
                 }
+                session.onLineAudio = { [weak self] index, audio in
+                    self?.lineAudio[index] = audio
+                }
+                session.onActivity = { [weak self] activity in
+                    self?.activity = activity
+                }
+                session.onSpeech = { [weak self] speech in
+                    self?.speech = speech
+                }
                 session.onConnected = { [weak self] in self?.phase = .active }
                 self.session = session
                 activeCaller = "Home Assistant"
                 transcript = []
+                lineAudio = [:]
+                activity = .idle
+                speech = nil
                 callInfo = nil
                 muted = false
                 phase = .connecting

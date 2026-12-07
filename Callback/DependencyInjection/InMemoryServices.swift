@@ -116,6 +116,7 @@ struct StubHomeAssistantClient: HomeAssistantClient {
 final class InMemoryDeviceSettings: DeviceSettings, @unchecked Sendable {
     var deviceName: String
     var showsCallsInRecents = true
+    var savesCallAudio = true
 
     init(deviceName: String) {
         self.deviceName = deviceName
@@ -154,6 +155,42 @@ final class InMemoryCallHistoryStore: CallHistoryStore, @unchecked Sendable {
     }
 }
 
+/// Keeps audio in memory. A line it has nothing for (the preview history's)
+/// plays a short made-up clip.
+final class InMemoryCallAudioStore: CallAudioStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var clips: [UUID: Data] = [:]
+
+    func save(_ audio: RecordedAudio, for lineID: UUID) -> Int? {
+        guard let m4a = AudioClipEncoder.m4a(audio) else { return nil }
+        lock.withLock { clips[lineID] = m4a }
+        return m4a.count
+    }
+
+    func load(_ lineID: UUID) -> Data? {
+        lock.withLock { clips[lineID] } ?? Self.sample
+    }
+
+    func delete(_ lineIDs: [UUID]) {
+        lock.withLock { for id in lineIDs { clips[id] = nil } }
+    }
+
+    func deleteAll() {
+        lock.withLock { clips = [:] }
+    }
+
+    private static let sample: Data? = {
+        // About 4 seconds, long enough to see the progress bar move.
+        let phrase = Tone.preannounce.samples(rate: 16000) + Tone.listen.samples(rate: 16000)
+        let samples = Array(repeating: phrase, count: 6).flatMap { $0 }
+        var pcm = Data()
+        for sample in samples {
+            withUnsafeBytes(of: Int16(sample * Float(Int16.max)).littleEndian) { pcm.append(contentsOf: $0) }
+        }
+        return AudioClipEncoder.m4a(RecordedAudio(pcm: pcm, rate: 16000, channels: 1))
+    }()
+}
+
 extension CallRecord {
     static let previewHistory: [CallRecord] = {
         let now = Date()
@@ -163,7 +200,7 @@ extension CallRecord {
             let start = now.addingTimeInterval(-minutesAgo * 60)
             return CallRecord(
                 id: UUID(), caller: caller, startedAt: start, endedAt: start.addingTimeInterval(seconds),
-                lines: lines.map { Line(role: $0.0, text: $0.1) },
+                lines: lines.map { Line(role: $0.0, text: $0.1, audioBytes: minutesAgo < 60 ? $0.1.count * 900 : nil) },
                 info: CallInfo(trigger: trigger, assistant: .preview)
             )
         }

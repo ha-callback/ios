@@ -3,6 +3,9 @@
 import AVFoundation
 import CallKit
 import Combine
+#if os(iOS)
+import UIKit
+#endif
 
 private extension CallEndReason {
     var callKit: CXCallEndedReason {
@@ -25,6 +28,12 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 
     @Published private(set) var activeCaller: String?
     @Published private(set) var transcript: [Line] = []
+    /// Audio for lines of `transcript`, by index, as it's paired up.
+    @Published private(set) var lineAudio: [Int: RecordedAudio] = [:]
+    /// Listening or speaking, for the call screen.
+    @Published private(set) var activity = CallActivity.idle
+    /// Progress through what Home Assistant is reading out.
+    @Published private(set) var speech: SpeechProgress?
     /// Calls with Home Assistant show in the Phone app's Recents (a setting).
     @Published var showsCallsInRecents: Bool {
         didSet {
@@ -35,6 +44,12 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         }
     }
     @Published private(set) var callInfo: CallInfo?
+    /// When the call connected (Home Assistant is listening); nil while connecting.
+    @Published private(set) var connectedAt: Date?
+    /// Mirrors CallKit's mute, which the system call screen can change too.
+    @Published private(set) var muted = false
+    /// Audio is coming out of the built-in loudspeaker.
+    @Published private(set) var speakerOn = false
     /// Why "Talk to Home Assistant" couldn't start a call, for an alert.
     @Published var callError: String?
 
@@ -45,6 +60,9 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     private let controller = CXCallController()
     private var sessions: [UUID: CallSession] = [:]
     private var ringTimers: [UUID: Timer] = [:]
+    /// The speaker the person asked for; applied once the audio session is active.
+    private var speakerWanted = false
+    private var routeObserver: NSObjectProtocol?
 
     init(client: HomeAssistantClient, settings: DeviceSettings, log: DebugLogging) {
         self.client = client
@@ -60,6 +78,19 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         provider = CXProvider(configuration: config)
         super.init()
         provider.setDelegate(self, queue: nil)  // main queue
+        #if os(iOS)
+        // The route also changes from the system call screen, Control Centre
+        // or when headphones connect.
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.updateSpeakerOn()
+        }
+        #endif
+    }
+
+    deinit {
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
     }
 
     // MARK: Incoming calls (from PushKit)
@@ -122,6 +153,18 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         session.onCallInfo = { [weak self] info in
             self?.callInfo = info
         }
+        session.onLineAudio = { [weak self] index, audio in
+            self?.lineAudio[index] = audio
+        }
+        session.onActivity = { [weak self] activity in
+            self?.activity = activity
+        }
+        session.onSpeech = { [weak self] speech in
+            self?.speech = speech
+        }
+        session.onConnected = { [weak self] in
+            self?.connectedAt = Date()
+        }
         return session
     }
 
@@ -139,6 +182,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
                 let callID = try await client.startCall()
                 let session = makeSession(uuid: uuid, callID: callID, caller: "Home Assistant")
                 session.onConnected = { [weak self] in
+                    self?.connectedAt = Date()
                     self?.provider.reportOutgoingCall(with: uuid, connectedAt: Date())
                 }
                 sessions[uuid] = session
@@ -166,7 +210,71 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     private func cleanUp(_ uuid: UUID) {
         ringTimers.removeValue(forKey: uuid)?.invalidate()
         sessions.removeValue(forKey: uuid)
-        if sessions.isEmpty { activeCaller = nil }
+        if sessions.isEmpty {
+            activeCaller = nil
+            activity = .idle
+            speech = nil
+            connectedAt = nil
+            muted = false
+            speakerWanted = false
+        }
+    }
+
+    /// Reset what the call screen shows, as a call is taken.
+    private func callStarted(_ session: CallSession) {
+        transcript = []
+        lineAudio = [:]
+        activity = .idle
+        speech = nil
+        callInfo = nil
+        connectedAt = nil
+        muted = false
+        speakerWanted = false
+        activeCaller = session.caller
+    }
+
+    /// Mute or unmute through CallKit, so the system call screen agrees.
+    func setMuted(_ muted: Bool) {
+        for uuid in sessions.keys {
+            controller.request(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: muted))) { [weak self] error in
+                if let error { self?.log.log("callkit", "mute failed: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    /// Only an iPhone has a separate earpiece to switch away from.
+    var canUseSpeaker: Bool {
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        return false
+        #endif
+    }
+
+    /// Play the call through the loudspeaker, or back through the earpiece.
+    func setSpeaker(_ on: Bool) {
+        speakerWanted = on
+        applySpeaker()
+    }
+
+    private func applySpeaker() {
+        #if os(iOS)
+        let audioSession = AVAudioSession.sharedInstance()
+        do {
+            try audioSession.overrideOutputAudioPort(speakerWanted ? .speaker : .none)
+            log.log("audio", "speaker \(speakerWanted ? "on" : "off"): \(CallAudio.routeDescription())")
+        } catch {
+            log.log("audio", "speaker \(speakerWanted ? "on" : "off") failed: \(error.localizedDescription)")
+        }
+        updateSpeakerOn()
+        #endif
+    }
+
+    private func updateSpeakerOn() {
+        #if os(iOS)
+        speakerOn = activeCaller != nil && AVAudioSession.sharedInstance().currentRoute.outputs
+            .contains { $0.portType == .builtInSpeaker }
+        #endif
     }
 
     /// Hang up from the app's UI.
@@ -195,9 +303,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         }
         session.log("CallKit answer action")
         ringTimers.removeValue(forKey: action.callUUID)?.invalidate()
-        transcript = []
-        callInfo = nil
-        activeCaller = session.caller
+        callStarted(session)
         session.answer()
         action.fulfill()
     }
@@ -208,9 +314,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
             return action.fail()
         }
         session.log("CallKit start (outgoing) action")
-        transcript = []
-        callInfo = nil
-        activeCaller = session.caller
+        callStarted(session)
         let update = CXCallUpdate()
         update.remoteHandle = action.handle
         update.localizedCallerName = session.caller
@@ -240,6 +344,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
         sessions[action.callUUID]?.log("muted=\(action.isMuted)")
         sessions[action.callUUID]?.muted = action.isMuted
+        muted = action.isMuted
         action.fulfill()
     }
 
@@ -252,6 +357,8 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         log.log("callkit", "audio session activated (call \(session.map { String($0.callID.prefix(6)) } ?? "none")); " +
             CallAudio.routeDescription())
         session?.audioDidActivate()
+        // A speaker chosen while connecting takes effect now.
+        if speakerWanted { applySpeaker() } else { updateSpeakerOn() }
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
@@ -269,10 +376,17 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 #if !os(macOS)
 extension CallManager {
     /// Show a call in SwiftUI previews, without CallKit or Home Assistant.
-    func showForPreview(caller: String?, transcript: [Line] = [], info: CallInfo? = nil) {
+    func showForPreview(caller: String?, transcript: [Line] = [], info: CallInfo? = nil,
+                        connectedAt: Date? = nil, muted: Bool = false, speakerOn: Bool = false,
+                        activity: CallActivity = .idle, speech: SpeechProgress? = nil) {
         activeCaller = caller
+        self.activity = activity
+        self.speech = speech
         self.transcript = transcript
         callInfo = info
+        self.connectedAt = connectedAt
+        self.muted = muted
+        self.speakerOn = speakerOn
     }
 }
 #endif

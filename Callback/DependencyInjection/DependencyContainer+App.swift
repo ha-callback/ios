@@ -57,6 +57,9 @@ extension DependencyContainer {
         resolver.register(CallHistoryStore.self, registration: .singleton) {
             FileCallHistoryStore()
         }
+        resolver.register(CallAudioStore.self, registration: .singleton) {
+            FileCallAudioStore()
+        }
         resolver.register(CallHistory.self, registration: .singleton) { [unowned resolver] in
             MainActor.assumeIsolated { CallHistory(resolver) }
         }

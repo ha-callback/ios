@@ -154,6 +154,8 @@ protocol DeviceSettings: AnyObject, Sendable {
     var deviceName: String { get set }
     /// Whether calls with Home Assistant show in the Phone app's Recents.
     var showsCallsInRecents: Bool { get set }
+    /// Whether each call's audio is kept, to play back from Calls.
+    var savesCallAudio: Bool { get set }
 }
 
 final class UserDefaultsDeviceSettings: DeviceSettings, @unchecked Sendable {
@@ -171,6 +173,11 @@ final class UserDefaultsDeviceSettings: DeviceSettings, @unchecked Sendable {
     var showsCallsInRecents: Bool {
         get { defaults.object(forKey: "shows_calls_in_recents") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "shows_calls_in_recents") }
+    }
+
+    var savesCallAudio: Bool {
+        get { defaults.object(forKey: "saves_call_audio") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "saves_call_audio") }
     }
 }
 
