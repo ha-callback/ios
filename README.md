@@ -1,6 +1,6 @@
 # Callback for iPhone, iPad, Mac and Apple Vision Pro
 
-The Apple app for [Callback](https://github.com/your-github-user/ha-callback):
+The Apple app for [Callback](https://github.com/ha-callback/integration):
 Home Assistant calls you, speaks, and listens to your answer.
 
 One multiplatform SwiftUI target (no Mac Catalyst):
@@ -17,7 +17,7 @@ code (iPhone and iPad camera), or the pairing link from Home Assistant's
 notification (any device; **Paste pairing link** also works).
 
 Implements the integration's protocol spec (`spec/openapi.yaml` and
-`spec/asyncapi.yaml` in ha-callback) and the relay API (ha-callback-relay).
+`spec/asyncapi.yaml` in ha-callback/integration) and the relay API (ha-callback/relay).
 
 ## Build
 
