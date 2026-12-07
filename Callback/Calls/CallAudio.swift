@@ -81,8 +81,8 @@ final class CallAudio {
     // MARK: Lifecycle
 
     /// Build the audio graph (voice processing, player, microphone tap).
-    /// Call when the user answers, before the audio session is activated, so
-    /// voice processing's configuration change happens before anything plays.
+    /// Only once the audio session is active: before that the I/O unit has no
+    /// hardware (AURemoteIO error 561017449) and the microphone reports 0 Hz.
     func prepare() throws {
         guard !prepared else { return }
         do {
@@ -108,22 +108,60 @@ final class CallAudio {
     private func connectGraph() {
         engine.disconnectNodeOutput(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        engine.inputNode.removeTap(onBus: 0)
+        captureConverter = nil
+        log("formats: mic \(engine.inputNode.outputFormat(forBus: 0)), output \(engine.outputNode.outputFormat(forBus: 0))")
+        installMicrophoneTap()
+    }
 
+    /// True once the microphone is connected and producing audio for the call.
+    var microphoneReady: Bool { captureConverter != nil }
+
+    /// Install the microphone tap if the input has a usable format. Returns success.
+    @discardableResult
+    private func installMicrophoneTap() -> Bool {
+        guard captureConverter == nil else { return true }
         let input = engine.inputNode
-        input.removeTap(onBus: 0)
         let inFormat = input.outputFormat(forBus: 0)
-        log("formats: mic \(inFormat), output \(engine.outputNode.outputFormat(forBus: 0))")
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
-            log("microphone format not available yet")
-            captureConverter = nil
-            return
+            log("microphone format not available yet (\(inFormat))")
+            return false
         }
-        let converter = AVAudioConverter(from: inFormat, to: sendFormat)
-        converter?.downmix = true  // voice processing may report several channels
+        guard let converter = AVAudioConverter(from: inFormat, to: sendFormat) else {
+            log("no converter from microphone format \(inFormat)")
+            return false
+        }
+        converter.downmix = true  // voice processing may report several channels
         captureConverter = converter
+        input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in
             self?.captured(buffer)
         }
+        log("microphone connected: \(inFormat)")
+        return true
+    }
+
+    /// Keep trying to connect the microphone for a few seconds after the
+    /// engine starts (its format can appear late), then rebuild.
+    private func ensureMicrophone(attempt: Int = 1) {
+        guard running, !microphoneReady else { return }
+        if installMicrophoneTap() { return }
+        guard attempt < 12 else {
+            rebuild("microphone still unavailable after \(attempt) attempts")
+            return
+        }
+        let generation = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.generation == generation else { return }
+            self.ensureMicrophone(attempt: attempt + 1)
+        }
+    }
+
+    /// Called when Home Assistant asks for the microphone.
+    func microphoneNeeded() {
+        guard !microphoneReady else { return }
+        log("listening requested but the microphone isn't connected; retrying")
+        if !installMicrophoneTap() { rebuild("microphone unavailable when listening") }
     }
 
     /// Call from CXProviderDelegate.didActivate (on macOS: right after answering).
@@ -142,7 +180,8 @@ final class CallAudio {
         }
         player.play()
         running = true
-        log("engine started: running=\(engine.isRunning) player playing=\(player.isPlaying)")
+        log("engine started: running=\(engine.isRunning) player playing=\(player.isPlaying) microphone=\(microphoneReady)")
+        ensureMicrophone()
     }
 
     private func configurationChanged() {
@@ -180,8 +219,10 @@ final class CallAudio {
         }
         player.play()
         let pending = items.keys.sorted()
-        log("audio rebuilt: running=\(engine.isRunning), \(pending.count) item(s) to play again")
+        log("audio rebuilt: running=\(engine.isRunning) microphone=\(microphoneReady), " +
+            "\(pending.count) item(s) to play again")
         for id in pending { schedule(id) }
+        ensureMicrophone()
     }
 
     func stop() {
@@ -194,6 +235,7 @@ final class CallAudio {
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         configObserver = nil
         log("audio stopped")
+        captureConverter = nil
         engine.inputNode.removeTap(onBus: 0)
         player.stop()
         engine.stop()
