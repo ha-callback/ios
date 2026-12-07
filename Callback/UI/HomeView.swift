@@ -58,6 +58,8 @@ struct HomeView: View {
             } footer: {
                 Text("Use the \"Test call\" button on this phone's device page in Home Assistant to try it.")
             }
+
+            DebugLogSection()
         }
         .navigationTitle("Callback")
         .alert("Couldn't start the call", isPresented: Binding(

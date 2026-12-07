@@ -41,10 +41,14 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
 
     private let listeningLock = NSLock()
     private var _listening = false
+    private var _micBytesSent = 0
     private var listening: Bool {
         get { listeningLock.withLock { _listening } }
         set { listeningLock.withLock { _listening = newValue } }
     }
+
+    // Log lines written before the socket opened, forwarded once it does.
+    private var pendingLogs: [String] = []
 
     init(uuid: UUID, callID: String, caller: String) {
         self.uuid = uuid
@@ -53,7 +57,28 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         super.init()
         audio.onCapture = { [weak self] data in
             guard let self, self.listening, !self.muted else { return }
+            let first = self.listeningLock.withLock {
+                defer { self._micBytesSent += data.count }
+                return self._micBytesSent == 0
+            }
+            if first { DispatchQueue.main.async { self.log("first microphone audio sent (\(data.count) bytes)") } }
             self.socket?.send(.data(data)) { _ in }
+        }
+        audio.onLog = { [weak self] message in
+            DispatchQueue.main.async { self?.log(message) }
+        }
+        log("call created (caller \(caller))")
+    }
+
+    /// Debug log: the app's log file and console, and Home Assistant (which
+    /// keeps it with the call's details) once the socket is open.
+    func log(_ message: String) {
+        DebugLog.shared.log("call \(callID.prefix(6))", message)
+        if socketOpen {
+            send(["type": "log", "message": String(message.prefix(300))])
+        } else {
+            pendingLogs.append(message)
+            if pendingLogs.count > 60 { pendingLogs.removeFirst() }
         }
     }
 
@@ -63,11 +88,13 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     func connect() {
         guard !finished, socket == nil, !connecting else { return }
         connecting = true
+        log("connecting to Home Assistant (answered=\(answered))")
         Task { @MainActor in
             defer { connecting = false }
             do {
                 let request = try await HAClient.callSocketRequest(callID: callID)
                 guard !finished else { return }
+                log("opening \(request.url?.host() ?? "?") call socket")
                 let session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
                 urlSession = session
                 let task = session.webSocketTask(with: request)
@@ -76,7 +103,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                 task.resume()
                 receive()
             } catch {
-                print("Could not connect call: \(error)")
+                log("could not connect: \(error.localizedDescription)")
                 if answered { end(.failed) }
             }
         }
@@ -84,6 +111,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
 
     /// The user tapped Answer.
     func answer() {
+        log("answered (socket open=\(socketOpen))")
         answered = true
         CallAudio.configureSession()
         if socket == nil { connect() } else { sendReadyIfPossible() }
@@ -92,23 +120,26 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     /// The user declined, or the phone stopped ringing unanswered ("missed").
     func decline(reason: String = "declined") {
         guard !finished else { return }
+        log("declined: \(reason)")
         send(["type": "decline", "reason": reason])
         teardown()
     }
 
     /// CallKit activated the audio session.
     func audioDidActivate() {
+        log("audio session activated")
         do {
             try audio.start()
             audioActive = true
             sendReadyIfPossible()
         } catch {
-            print("Audio failed to start: \(error)")
+            log("audio failed to start: \(error)")
             end(.failed)
         }
     }
 
     func audioDidDeactivate() {
+        log("audio session deactivated")
         audio.stop()
         audioActive = false
     }
@@ -116,17 +147,21 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     /// The user hung up on the phone.
     func hangUp() {
         guard !finished else { return }
+        log("hung up on the phone")
         send(["type": "hangup"])
         teardown()
     }
 
     private func end(_ reason: CallEndReason) {
         guard !finished else { return }
+        log("call ended: \(reason)")
         teardown()
         onRemoteEnd?(reason)
     }
 
     private func teardown() {
+        let micBytes = listeningLock.withLock { _micBytesSent }
+        DebugLog.shared.log("call \(callID.prefix(6))", "teardown, microphone bytes sent=\(micBytes)")
         finished = true
         listening = false
         audio.stop()
@@ -144,6 +179,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     /// The socket closed or failed.
     private func socketLost() {
         guard !finished else { return }
+        DebugLog.shared.log("call \(callID.prefix(6))", "socket lost (answered=\(answered), ready sent=\(readySent))")
         if answered {
             end(readySent ? .remoteEnded : .failed)
         } else {
@@ -153,8 +189,14 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func sendReadyIfPossible() {
-        guard answered, socketOpen, audioActive, !readySent else { return }
+        guard answered, socketOpen, audioActive, !readySent else {
+            if !readySent {
+                log("not ready yet: answered=\(answered) socket open=\(socketOpen) audio active=\(audioActive)")
+            }
+            return
+        }
         readySent = true
+        log("sending ready")
         send(["type": "ready"])
         onConnected?()
     }
@@ -165,6 +207,9 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                     didOpenWithProtocol protocol: String?) {
         guard webSocketTask === socket else { return }
         socketOpen = true
+        for line in pendingLogs { send(["type": "log", "message": String(line.prefix(300))]) }
+        pendingLogs.removeAll()
+        log("socket open")
         if !answered { send(["type": "ringing"]) }
         sendReadyIfPossible()
     }
@@ -172,12 +217,15 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         guard webSocketTask === socket else { return }
+        let text = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        DebugLog.shared.log("call \(callID.prefix(6))", "socket closed by server: code=\(closeCode.rawValue) \(text)")
         socketLost()
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard task === socket, let error else { return }
-        print("Call socket error: \(error)")
+        let status = (task.response as? HTTPURLResponse)?.statusCode
+        DebugLog.shared.log("call \(callID.prefix(6))", "socket error: \(error.localizedDescription) (HTTP \(status.map(String.init) ?? "-"))")
         socketLost()
     }
 
@@ -195,7 +243,8 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                     self.receive()
                 case .success:
                     self.receive()
-                case .failure:
+                case .failure(let error):
+                    DebugLog.shared.log("call \(self.callID.prefix(6))", "receive failed: \(error.localizedDescription)")
                     self.socketLost()
                 }
             }
@@ -221,32 +270,46 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         case "audio_start":
             incoming = (id, (msg["rate"] as? NSNumber)?.doubleValue ?? 16000,
                         msg["channels"] as? Int ?? 1, Data())
+            log("receiving clip \(id): rate=\(msg["rate"] ?? "?") channels=\(msg["channels"] ?? "?")")
         case "audio_end":
-            guard let item = incoming, item.id == id else { return played(id) }
+            guard let item = incoming, item.id == id else {
+                log("clip \(id) ended without audio_start; skipping")
+                return played(id)
+            }
             incoming = nil
+            log("clip \(id) received: \(item.data.count) bytes")
             audio.play(pcm: item.data, rate: item.rate, channels: item.channels) { [weak self] in
+                self?.log("clip \(id) played")
                 self?.played(id)
             }
         case "tone":
             let tone = Tone(rawValue: msg["name"] as? String ?? "") ?? .preannounce
+            log("tone \(tone.rawValue)")
             audio.play(tone: tone) { [weak self] in self?.played(id) }
         case "play_url":
+            log("media to play: \(msg["url"] as? String ?? "")")
             playURL(msg["url"] as? String ?? "", id: id)
         case "listen":
+            log("listening")
             audio.play(tone: .listen) {}
             listening = true
         case "stop_listening":
+            let micBytes = listeningLock.withLock { _micBytesSent }
+            log("stop listening (microphone bytes sent so far=\(micBytes))")
             listening = false
         case "transcript":
+            log("transcript \(msg["role"] as? String ?? ""): \(msg["text"] as? String ?? "")")
             onTranscript?(msg["role"] as? String ?? "", msg["text"] as? String ?? "")
         case "hangup":
+            log("Home Assistant hung up: \(msg["reason"] as? String ?? "")")
             listening = false
             end(answered ? .remoteEnded : .unanswered)
         case "cancel":
             // Answered on another phone, or Home Assistant gave up.
+            log("Home Assistant cancelled the call: \(msg["reason"] as? String ?? "")")
             end(msg["reason"] as? String == "answered_elsewhere" ? .answeredElsewhere : .unanswered)
         default:
-            break
+            log("unknown message: \(type)")
         }
     }
 
@@ -264,7 +327,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                     self?.played(id)
                 }
             } catch {
-                print("Could not play \(path): \(error)")
+                log("could not play \(path): \(error.localizedDescription)")
                 played(id)
             }
         }

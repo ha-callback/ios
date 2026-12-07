@@ -49,10 +49,11 @@ final class PushManager: NSObject {
 
     func didRegister(deviceToken: Data) {
         token = Self.hex(deviceToken)
+        DebugLog.shared.log("push", "device token received (\(deviceToken.count) bytes)")
     }
 
     func didFailToRegister(_ error: Error) {
-        print("Remote notification registration failed: \(error)")
+        DebugLog.shared.log("push", "remote notification registration failed: \(error.localizedDescription)")
     }
     #else
     private let registry = PKPushRegistry(queue: .main)
@@ -68,10 +69,12 @@ final class PushManager: NSObject {
 extension PushManager: PKPushRegistryDelegate {
     func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
         token = Self.hex(credentials.token)
+        DebugLog.shared.log("push", "VoIP token received (\(credentials.token.count) bytes, sandbox=\(APSEnvironment.isSandbox))")
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
         token = nil
+        DebugLog.shared.log("push", "VoIP token invalidated")
     }
 
     /// iOS requires every VoIP push to be reported to CallKit before

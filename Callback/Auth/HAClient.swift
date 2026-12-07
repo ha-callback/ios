@@ -120,6 +120,11 @@ enum HAClient {
         #endif
     }
 
+    /// e.g. "iPhone (iPhone16,1), iOS 26.1", for the debug log header.
+    static var deviceDescription: String {
+        "\(deviceType) (\(modelIdentifier)), \(osVersion)"
+    }
+
     /// Readable device type shown in Home Assistant.
     private static var deviceType: String {
         #if os(macOS)

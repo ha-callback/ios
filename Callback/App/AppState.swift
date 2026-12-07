@@ -92,6 +92,7 @@ final class AppState: ObservableObject {
         } catch {
             registration = "Registration failed: \(error.localizedDescription)"
         }
+        DebugLog.shared.log("app", "registration: \(registration)")
     }
 
     func requestMicrophone() async {

@@ -87,6 +87,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         let ringTimeout = (info["ring_timeout"] as? NSNumber)?.doubleValue ?? 30
         // Notifications can be delivered late (e.g. the Mac was asleep).
         let remaining = ringTimeout - Date().timeIntervalSince(notification.date)
+        DebugLog.shared.log("mac", "call notification \(callID.prefix(6)) from \(caller), \(Int(remaining)) s left to answer")
         guard remaining > 0 else { return }
         if session != nil {
             Task { await HAClient.decline(callID: callID, reason: "busy") }
@@ -143,6 +144,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     func answer() {
         guard let session, phase == .ringing else { return }
+        session.log("answered on the Mac")
         stopRinging()
         phase = .connecting
         session.answer()
@@ -173,6 +175,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     private func finish() {
+        DebugLog.shared.log("mac", "call finished")
         stopRinging()
         if let notificationID {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationID])

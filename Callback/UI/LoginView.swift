@@ -90,6 +90,8 @@ struct LoginView: View {
             } footer: {
                 Text("Opens your Home Assistant's own login page. Any login method it uses works, including two-factor authentication. Your password is never seen by this app.")
             }
+
+            DebugLogSection()
         }
         .formStyle(.grouped)
         .navigationTitle("Callback")
