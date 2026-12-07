@@ -75,3 +75,7 @@ production. The app detects which one it is from its provisioning profile.
   IP addresses. Audio never touches your servers.
 - **Name and branding**: Home Assistant is a trademark of the Open Home
   Foundation. Don't present the app as official. Check their brand guidelines.
+
+## License
+
+[MIT](LICENSE)
