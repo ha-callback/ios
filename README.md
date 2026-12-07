@@ -20,6 +20,10 @@ without a password: scan the pairing QR code (iPhone, iPad), or open the
 pairing link from Home Assistant's notification (any device; **Paste pairing
 link** also works).
 
+**Talk to Home Assistant** starts a call to your Home Assistant's assistant from
+the app (a CallKit outgoing call on iPhone, iPad and Vision Pro; the call window
+on the Mac). Needs the Callback integration 0.5.0 or newer.
+
 Implements the integration's protocol spec (`spec/openapi.yaml` and
 `spec/asyncapi.yaml` in ha-callback/integration) and the relay API (ha-callback/relay).
 

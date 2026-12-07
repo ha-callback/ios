@@ -23,6 +23,8 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     @Published var muted = false {
         didSet { session?.muted = muted }
     }
+    /// Why "Talk to Home Assistant" couldn't start a call, for an alert.
+    @Published var callError: String?
 
     /// Opens the call window; set by a SwiftUI view that has `openWindow`.
     var openCallWindow: (() -> Void)?
@@ -111,6 +113,32 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
             self?.missed()
         }
         openCallWindow?()
+    }
+
+    /// Call Home Assistant: an open conversation with this Mac's assistant.
+    func startCallToHomeAssistant() {
+        guard session == nil else { return }
+        Task { @MainActor in
+            do {
+                let callID = try await HAClient.startCall()
+                let session = CallSession(uuid: UUID(), callID: callID, caller: "Home Assistant")
+                session.onRemoteEnd = { [weak self] _ in self?.finish() }
+                session.onTranscript = { [weak self] role, text in
+                    self?.transcript.append(Line(role: role, text: text))
+                }
+                session.onConnected = { [weak self] in self?.phase = .active }
+                self.session = session
+                activeCaller = "Home Assistant"
+                transcript = []
+                muted = false
+                phase = .connecting
+                session.answer()
+                session.audioDidActivate()
+                openCallWindow?()
+            } catch {
+                callError = "Couldn't call Home Assistant: \(error.localizedDescription)"
+            }
+        }
     }
 
     func answer() {

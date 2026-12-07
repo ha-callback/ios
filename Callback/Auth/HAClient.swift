@@ -62,6 +62,27 @@ enum HAClient {
         )
     }
 
+    /// Start a call to Home Assistant from the app; returns the call id.
+    static func startCall() async throws -> String {
+        let s = try await TokenStore.shared.validSession()
+        do {
+            let result = try await HTTP.send(
+                s.baseURL.appending(path: "api/callback/calls"),
+                json: ["device_id": deviceID], bearer: s.accessToken
+            ) as? [String: Any]
+            guard let callID = result?["call_id"] as? String else {
+                throw HTTPError(status: 0, message: "Unexpected response")
+            }
+            return callID
+        } catch let error as HTTPError where error.status == 404 && error.message == "Unknown device" {
+            throw HTTPError(status: 404, message:
+                "this device isn't registered with Home Assistant. Tap \"Register again\" and retry")
+        } catch let error as HTTPError where error.status == 404 || error.status == 405 {
+            throw HTTPError(status: error.status, message:
+                "update the Callback integration in Home Assistant (0.5.0 or newer), then open this app again")
+        }
+    }
+
     static func decline(callID: String, reason: String) async {
         guard let s = try? await TokenStore.shared.validSession() else { return }
         var comps = URLComponents(

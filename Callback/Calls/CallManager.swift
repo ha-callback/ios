@@ -27,6 +27,8 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 
     @Published private(set) var activeCaller: String?
     @Published private(set) var transcript: [Line] = []
+    /// Why "Talk to Home Assistant" couldn't start a call, for an alert.
+    @Published var callError: String?
 
     private let provider: CXProvider
     private let controller = CXCallController()
@@ -78,14 +80,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
                 }
                 return
             }
-            let session = CallSession(uuid: uuid, callID: callID, caller: caller)
-            session.onRemoteEnd = { [weak self] reason in
-                self?.provider.reportCall(with: uuid, endedAt: Date(), reason: reason.callKit)
-                self?.cleanUp(uuid)
-            }
-            session.onTranscript = { [weak self] role, text in
-                self?.transcript.append(Line(role: role, text: text))
-            }
+            let session = self.makeSession(uuid: uuid, callID: callID, caller: caller)
             self.sessions[uuid] = session
             self.ringTimers[uuid] = Timer.scheduledTimer(withTimeInterval: ringTimeout, repeats: false) { [weak self] _ in
                 self?.missed(uuid)
@@ -93,6 +88,45 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
             // Connect while ringing so Home Assistant can stop the ringing
             // if another phone answers first.
             session.connect()
+        }
+    }
+
+    private func makeSession(uuid: UUID, callID: String, caller: String) -> CallSession {
+        let session = CallSession(uuid: uuid, callID: callID, caller: caller)
+        session.onRemoteEnd = { [weak self] reason in
+            self?.provider.reportCall(with: uuid, endedAt: Date(), reason: reason.callKit)
+            self?.cleanUp(uuid)
+        }
+        session.onTranscript = { [weak self] role, text in
+            self?.transcript.append(Line(role: role, text: text))
+        }
+        return session
+    }
+
+    // MARK: Outgoing calls ("Talk to Home Assistant")
+
+    /// Call Home Assistant: an open conversation with the phone's assistant.
+    /// Uses a CallKit outgoing call, so the system call screen, speaker,
+    /// mute and Bluetooth all work as for a phone call.
+    func startCallToHomeAssistant() {
+        guard sessions.isEmpty else { return }
+        Task { @MainActor in
+            let uuid = UUID()
+            do {
+                let callID = try await HAClient.startCall()
+                let session = makeSession(uuid: uuid, callID: callID, caller: "Home Assistant")
+                session.onConnected = { [weak self] in
+                    self?.provider.reportOutgoingCall(with: uuid, connectedAt: Date())
+                }
+                sessions[uuid] = session
+                let handle = CXHandle(type: .generic, value: "Home Assistant")
+                let action = CXStartCallAction(call: uuid, handle: handle)
+                try await controller.request(CXTransaction(action: action))
+            } catch {
+                sessions[uuid]?.hangUp()
+                cleanUp(uuid)
+                callError = "Couldn't call Home Assistant: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -130,6 +164,21 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         transcript = []
         activeCaller = session.caller
         session.answer()
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        guard let session = sessions[action.callUUID] else { return action.fail() }
+        transcript = []
+        activeCaller = session.caller
+        let update = CXCallUpdate()
+        update.remoteHandle = action.handle
+        update.localizedCallerName = session.caller
+        update.supportsHolding = false
+        update.supportsDTMF = false
+        provider.reportCall(with: action.callUUID, updated: update)
+        session.answer()  // our side "answers" at once: connect and start audio
+        provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
         action.fulfill()
     }
 

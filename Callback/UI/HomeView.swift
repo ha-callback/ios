@@ -25,6 +25,19 @@ struct HomeView: View {
                 Section("On a call with \(caller)") {
                     Button("Hang up", role: .destructive) { calls.endActiveCall() }
                 }
+            } else {
+                Section {
+                    Button {
+                        Task {
+                            if !state.microphoneAllowed { await state.requestMicrophone() }
+                            calls.startCallToHomeAssistant()
+                        }
+                    } label: {
+                        Label("Talk to Home Assistant", systemImage: "phone.arrow.up.right.fill")
+                    }
+                } footer: {
+                    Text("Calls your Home Assistant's assistant. Ask anything it can do, like \"How many lights are on?\" The call stays open until you hang up or stay quiet.")
+                }
             }
 
             if !calls.transcript.isEmpty {
@@ -47,5 +60,10 @@ struct HomeView: View {
             }
         }
         .navigationTitle("Callback")
+        .alert("Couldn't start the call", isPresented: Binding(
+            get: { calls.callError != nil }, set: { if !$0 { calls.callError = nil } }
+        )) {
+            Button("OK") { calls.callError = nil }
+        } message: { Text(calls.callError ?? "") }
     }
 }
