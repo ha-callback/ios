@@ -22,18 +22,31 @@ final class CallAudio {
     var onLog: ((String) -> Void)?
     private var configObserver: NSObjectProtocol?
 
-    // Playback queue. Everything below runs on the main queue. Buffers stay
-    // here until they have really been heard, so a rebuild of the engine
-    // (after an audio configuration change) can schedule them again.
+    // Playback queue. Everything below runs on the main queue.
+    // An item (a clip, tone or file) is played as segments: the pieces
+    // scheduled on the player. Streamed clips get a segment per piece as it
+    // arrives, so playback starts straight away. Segments stay here until
+    // they have really been heard, so a rebuild of the engine (after an audio
+    // configuration change) can schedule them again.
     private struct Item {
-        let buffer: AVAudioPCMBuffer
         let label: String
-        let completion: () -> Void
+        var completion: (() -> Void)?
+        var ended = false
+        var pending: Set<Int> = []
+        var converter: AVAudioConverter?
+        var sourceFormat: AVAudioFormat?
+        var segmentsPlayed = 0
+    }
+    private struct Segment {
+        let buffer: AVAudioPCMBuffer
+        let item: Int
         var attempts = 0
         var watchdog: DispatchWorkItem?
     }
     private var items: [Int: Item] = [:]
+    private var segments: [Int: Segment] = [:]
     private var nextItemID = 0
+    private var nextSegmentID = 0
     /// Bumped on every rebuild and stop; completions from older schedules are ignored.
     private var generation = 0
     private var rebuilding = false
@@ -218,9 +231,9 @@ final class CallAudio {
             return
         }
         player.play()
-        let pending = items.keys.sorted()
+        let pending = segments.keys.sorted()
         log("audio rebuilt: running=\(engine.isRunning) microphone=\(microphoneReady), " +
-            "\(pending.count) item(s) to play again")
+            "\(items.count) item(s), \(pending.count) piece(s) to play again")
         for id in pending { schedule(id) }
         ensureMicrophone()
     }
@@ -230,8 +243,7 @@ final class CallAudio {
         running = false
         prepared = false
         generation += 1
-        for item in items.values { item.watchdog?.cancel() }
-        items.removeAll()
+        clearQueue()
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         configObserver = nil
         log("audio stopped")
@@ -253,42 +265,91 @@ final class CallAudio {
 
     // MARK: Playback
 
-    /// Play little-endian 16-bit PCM. `completion` runs on the main queue.
-    func play(pcm: Data, rate: Double, channels: Int, completion: @escaping () -> Void) {
-        let frames = pcm.count / (2 * max(channels, 1))
+    /// Start a clip of little-endian 16-bit PCM that arrives in pieces.
+    /// Returns a handle, or nil if audio isn't running (the clip is skipped).
+    func beginStream(rate: Double, channels: Int, label: String) -> Int? {
         guard running else {
-            log("skipped clip: audio engine not started")
-            return DispatchQueue.main.async(execute: completion)
-        }
-        guard frames > 0 else {
-            log("skipped clip: no audio data")
-            return DispatchQueue.main.async(execute: completion)
+            log("skipped \(label): audio engine not started")
+            return nil
         }
         guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate,
                                          channels: AVAudioChannelCount(channels), interleaved: true),
-              let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))
+              let converter = AVAudioConverter(from: format, to: playFormat)
         else {
-            log("skipped clip: unsupported format rate=\(rate) channels=\(channels)")
-            return DispatchQueue.main.async(execute: completion)
+            log("skipped \(label): unsupported format rate=\(rate) channels=\(channels)")
+            return nil
         }
+        converter.downmix = true
+        nextItemID += 1
+        items[nextItemID] = Item(label: "\(label) #\(nextItemID)", converter: converter, sourceFormat: format)
+        return nextItemID
+    }
+
+    /// Play the next piece of a clip as soon as it arrives.
+    func appendStream(_ handle: Int, pcm: Data) {
+        guard let item = items[handle], let format = item.sourceFormat, let converter = item.converter else { return }
+        let frameBytes = 2 * Int(format.channelCount)
+        let frames = pcm.count / frameBytes
+        guard frames > 0,
+              let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))
+        else { return }
         source.frameLength = AVAudioFrameCount(frames)
         pcm.withUnsafeBytes { raw in
-            memcpy(source.int16ChannelData![0], raw.baseAddress!, frames * 2 * channels)
+            memcpy(source.int16ChannelData![0], raw.baseAddress!, frames * frameBytes)
         }
-        enqueue(converting: source, label: "clip", completion: completion)
+        guard let buffer = Self.convert(source, with: converter, endOfStream: false) else {
+            log("\(item.label): couldn't convert a piece from \(format)")
+            return
+        }
+        if buffer.frameLength > 0 { addSegment(buffer, to: handle) }
+    }
+
+    /// The clip is complete; `completion` runs (on main) once it's all been heard.
+    func endStream(_ handle: Int, completion: @escaping () -> Void) {
+        guard var item = items[handle] else { return DispatchQueue.main.async(execute: completion) }
+        // Flush what a resampling converter still holds.
+        if let converter = item.converter, converter.inputFormat.sampleRate != converter.outputFormat.sampleRate,
+           let tail = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: 4096) {
+            var error: NSError?
+            _ = converter.convert(to: tail, error: &error) { _, status in
+                status.pointee = .endOfStream
+                return nil
+            }
+            if tail.frameLength > 0 { addSegment(tail, to: handle) }
+        }
+        item = items[handle] ?? item
+        item.ended = true
+        item.completion = completion
+        items[handle] = item
+        if item.pending.isEmpty { complete(handle) }
+    }
+
+    /// Play a whole clip of little-endian 16-bit PCM.
+    func play(pcm: Data, rate: Double, channels: Int, completion: @escaping () -> Void) {
+        guard let handle = beginStream(rate: rate, channels: channels, label: "clip") else {
+            return DispatchQueue.main.async(execute: completion)
+        }
+        appendStream(handle, pcm: pcm)
+        endStream(handle, completion: completion)
     }
 
     /// Play an audio file (mp3, wav, m4a...).
     func play(file url: URL, completion: @escaping () -> Void) {
         guard running, let file = try? AVAudioFile(forReading: url),
-              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+              let source = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
                                             frameCapacity: AVAudioFrameCount(file.length)),
-              (try? file.read(into: buffer)) != nil
+              (try? file.read(into: source)) != nil,
+              let converter = AVAudioConverter(from: source.format, to: playFormat)
         else {
             log("skipped media file: engine running=\(running), couldn't read \(url.lastPathComponent)")
             return DispatchQueue.main.async(execute: completion)
         }
-        enqueue(converting: buffer, label: "media", completion: completion)
+        converter.downmix = true
+        guard let buffer = Self.convert(source, with: converter, endOfStream: true), buffer.frameLength > 0 else {
+            log("skipped media file: conversion from \(source.format) failed")
+            return DispatchQueue.main.async(execute: completion)
+        }
+        playWhole(buffer, label: "media", completion: completion)
     }
 
     func play(tone: Tone, completion: @escaping () -> Void) {
@@ -302,65 +363,94 @@ final class CallAudio {
         samples.withUnsafeBufferPointer { ptr in
             buffer.floatChannelData![0].update(from: ptr.baseAddress!, count: samples.count)
         }
-        enqueue(buffer, label: "tone \(tone.rawValue)", completion: completion)
+        playWhole(buffer, label: "tone \(tone.rawValue)", completion: completion)
     }
 
-    private func enqueue(converting source: AVAudioPCMBuffer, label: String, completion: @escaping () -> Void) {
-        guard let converter = AVAudioConverter(from: source.format, to: playFormat) else {
-            log("skipped \(label): no converter from \(source.format)")
-            return DispatchQueue.main.async(execute: completion)
-        }
-        converter.downmix = true
-        guard let buffer = Self.convert(source, with: converter, endOfStream: true), buffer.frameLength > 0 else {
-            log("skipped \(label): conversion from \(source.format) failed")
-            return DispatchQueue.main.async(execute: completion)
-        }
-        enqueue(buffer, label: label, completion: completion)
+    /// The caller interrupted: stop at once and drop everything queued.
+    /// Home Assistant doesn't expect "played" for what was dropped.
+    func stopPlayback() {
+        let dropped = items.count
+        generation += 1
+        player.stop()
+        clearQueue()
+        if running { player.play() }
+        log("playback stopped (interrupted), dropped \(dropped) item(s)")
     }
 
-    private func enqueue(_ buffer: AVAudioPCMBuffer, label: String, completion: @escaping () -> Void) {
+    private func clearQueue() {
+        for segment in segments.values { segment.watchdog?.cancel() }
+        segments.removeAll()
+        items.removeAll()
+    }
+
+    private func playWhole(_ buffer: AVAudioPCMBuffer, label: String, completion: @escaping () -> Void) {
         nextItemID += 1
-        items[nextItemID] = Item(buffer: buffer, label: "\(label) #\(nextItemID)", completion: completion)
-        schedule(nextItemID)
+        let handle = nextItemID
+        items[handle] = Item(label: "\(label) #\(handle)")
+        addSegment(buffer, to: handle)
+        endStream(handle, completion: completion)
+    }
+
+    private func addSegment(_ buffer: AVAudioPCMBuffer, to handle: Int) {
+        guard items[handle] != nil else { return }
+        nextSegmentID += 1
+        segments[nextSegmentID] = Segment(buffer: buffer, item: handle)
+        items[handle]?.pending.insert(nextSegmentID)
+        schedule(nextSegmentID)
     }
 
     private func schedule(_ id: Int) {
-        guard var item = items[id] else { return }
-        item.attempts += 1
-        item.watchdog?.cancel()
+        guard var segment = segments[id], let item = items[segment.item] else { return }
+        segment.attempts += 1
+        segment.watchdog?.cancel()
         let generation = generation
-        let seconds = Double(item.buffer.frameLength) / item.buffer.format.sampleRate
+        let seconds = Double(segment.buffer.frameLength) / segment.buffer.format.sampleRate
         // If it hasn't been heard by then, the output is stuck: rebuild.
         let watchdog = DispatchWorkItem { [weak self] in
-            guard let self, self.generation == generation, let stuck = self.items[id] else { return }
+            guard let self, self.generation == generation, let stuck = self.segments[id] else { return }
             if stuck.attempts >= self.maxAttempts {
-                self.log("\(stuck.label) still not played after \(stuck.attempts) attempts; giving up")
-                self.complete(id)
+                self.log("\(item.label): a piece still didn't play after \(stuck.attempts) attempts; skipping it")
+                self.segmentDone(id)
             } else {
-                self.rebuild("\(stuck.label) didn't finish in \(String(format: "%.1f", seconds + self.watchdogGrace)) s")
+                self.rebuild("\(item.label) didn't finish in time")
             }
         }
-        item.watchdog = watchdog
-        items[id] = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + watchdogGrace, execute: watchdog)
+        segment.watchdog = watchdog
+        segments[id] = segment
+        // Pieces queue up on the player, so allow for everything ahead of this one.
+        let queued = segments.values.reduce(0.0) { total, other in
+            total + Double(other.buffer.frameLength) / other.buffer.format.sampleRate
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + queued + watchdogGrace, execute: watchdog)
 
-        if !engine.isRunning { log("engine not running before \(item.label)") }
         if !player.isPlaying { player.play() }
-        log("playing \(item.label): \(String(format: "%.2f", seconds)) s (attempt \(item.attempts)); " +
-            "engine running=\(engine.isRunning) player playing=\(player.isPlaying)")
-        player.scheduleBuffer(item.buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+        if item.segmentsPlayed == 0 && item.pending.count <= 1 && segment.attempts == 1 {
+            log("playing \(item.label); engine running=\(engine.isRunning) player playing=\(player.isPlaying)")
+        } else if segment.attempts > 1 {
+            log("\(item.label): replaying a piece (attempt \(segment.attempts))")
+        }
+        player.scheduleBuffer(segment.buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.generation == generation else { return }
-                self.complete(id)
+                self.segmentDone(id)
             }
         }
     }
 
-    private func complete(_ id: Int) {
-        guard let item = items.removeValue(forKey: id) else { return }
-        item.watchdog?.cancel()
-        log("\(item.label) finished")
-        item.completion()
+    private func segmentDone(_ id: Int) {
+        guard let segment = segments.removeValue(forKey: id) else { return }
+        segment.watchdog?.cancel()
+        guard var item = items[segment.item] else { return }
+        item.pending.remove(id)
+        item.segmentsPlayed += 1
+        items[segment.item] = item
+        if item.ended && item.pending.isEmpty { complete(segment.item) }
+    }
+
+    private func complete(_ handle: Int) {
+        guard let item = items.removeValue(forKey: handle) else { return }
+        log("\(item.label) finished (\(item.segmentsPlayed) piece(s))")
+        item.completion?()
     }
 
     private static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter,

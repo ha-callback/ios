@@ -36,15 +36,21 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     private var readySent = false
     private var finished = false
 
-    // Item currently being received for playback.
-    private var incoming: (id: Int, rate: Double, channels: Int, data: Data)?
+    // Clip currently arriving: Home Assistant's id, the player's handle
+    // (nil if it's being skipped), and bytes received so far.
+    private var incoming: (id: Int, handle: Int?, bytes: Int)?
 
     private let listeningLock = NSLock()
     private var _listening = false
+    private var _streamMic = false  // whole call, for barge-in (stream_mic)
     private var _micBytesSent = 0
     private var listening: Bool {
         get { listeningLock.withLock { _listening } }
         set { listeningLock.withLock { _listening = newValue } }
+    }
+    private var streamMic: Bool {
+        get { listeningLock.withLock { _streamMic } }
+        set { listeningLock.withLock { _streamMic = newValue } }
     }
 
     // Log lines written before the socket opened, forwarded once it does.
@@ -56,7 +62,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         self.caller = caller
         super.init()
         audio.onCapture = { [weak self] data in
-            guard let self, self.listening, !self.muted else { return }
+            guard let self, self.listening || self.streamMic, !self.muted else { return }
             let first = self.listeningLock.withLock {
                 defer { self._micBytesSent += data.count }
                 return self._micBytesSent == 0
@@ -239,7 +245,9 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                     self.handle(text)
                     self.receive()
                 case .success(.data(let data)):
-                    self.incoming?.data.append(data)
+                    // Play each piece as it arrives.
+                    if let handle = self.incoming?.handle { self.audio.appendStream(handle, pcm: data) }
+                    self.incoming?.bytes += data.count
                     self.receive()
                 case .success:
                     self.receive()
@@ -268,17 +276,19 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
 
         switch type {
         case "audio_start":
-            incoming = (id, (msg["rate"] as? NSNumber)?.doubleValue ?? 16000,
-                        msg["channels"] as? Int ?? 1, Data())
-            log("receiving clip \(id): rate=\(msg["rate"] ?? "?") channels=\(msg["channels"] ?? "?")")
+            let rate = (msg["rate"] as? NSNumber)?.doubleValue ?? 16000
+            let channels = msg["channels"] as? Int ?? 1
+            incoming = (id, audio.beginStream(rate: rate, channels: channels, label: "clip \(id)"), 0)
+            log("receiving clip \(id): rate=\(Int(rate)) channels=\(channels)")
         case "audio_end":
             guard let item = incoming, item.id == id else {
                 log("clip \(id) ended without audio_start; skipping")
                 return played(id)
             }
             incoming = nil
-            log("clip \(id) received: \(item.data.count) bytes")
-            audio.play(pcm: item.data, rate: item.rate, channels: item.channels) { [weak self] in
+            log("clip \(id) received: \(item.bytes) bytes")
+            guard let handle = item.handle else { return played(id) }
+            audio.endStream(handle) { [weak self] in
                 self?.log("clip \(id) played")
                 self?.played(id)
             }
@@ -290,10 +300,20 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             log("media to play: \(msg["url"] as? String ?? "")")
             playURL(msg["url"] as? String ?? "", id: id)
         case "listen":
-            log("listening (microphone connected=\(audio.microphoneReady))")
+            let tone = msg["tone"] as? Bool ?? true
+            log("listening (tone=\(tone), microphone connected=\(audio.microphoneReady))")
             audio.microphoneNeeded()
-            audio.play(tone: .listen) {}
+            if tone { audio.play(tone: .listen) {} }
             listening = true
+        case "stream_mic":
+            let enabled = msg["enabled"] as? Bool ?? false
+            log("stream microphone for the whole call: \(enabled)")
+            if enabled { audio.microphoneNeeded() }
+            streamMic = enabled
+        case "stop_playback":
+            log("Home Assistant heard you: stopping playback")
+            incoming = nil
+            audio.stopPlayback()
         case "stop_listening":
             let micBytes = listeningLock.withLock { _micBytesSent }
             log("stop listening (microphone bytes sent so far=\(micBytes))")

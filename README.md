@@ -68,6 +68,10 @@ production. The app detects which one it is from its provisioning profile.
   is ignored.
 - **Audio**: `AVAudioEngine` with voice processing (echo cancellation) and
   16 kHz mono PCM both ways over the call WebSocket.
+- **Natural conversations** (Callback integration 0.8.0+): speech plays as
+  it arrives instead of after the whole clip; with barge-in the microphone
+  streams the whole call and Home Assistant can stop playback when you talk
+  over it; the "your turn" beep only plays when Home Assistant asks for it.
 
 ## App Store checklist
 
