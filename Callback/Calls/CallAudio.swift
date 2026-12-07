@@ -14,12 +14,38 @@ final class CallAudio {
         commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     private var captureConverter: AVAudioConverter?
     private(set) var running = false
+    private var prepared = false
 
     /// Called on the audio thread with 16 kHz mono Int16 PCM.
     var onCapture: ((Data) -> Void)?
     /// Debug log lines (any thread).
     var onLog: ((String) -> Void)?
     private var configObserver: NSObjectProtocol?
+
+    // Playback queue. Everything below runs on the main queue. Buffers stay
+    // here until they have really been heard, so a rebuild of the engine
+    // (after an audio configuration change) can schedule them again.
+    private struct Item {
+        let buffer: AVAudioPCMBuffer
+        let label: String
+        let completion: () -> Void
+        var attempts = 0
+        var watchdog: DispatchWorkItem?
+    }
+    private var items: [Int: Item] = [:]
+    private var nextItemID = 0
+    /// Bumped on every rebuild and stop; completions from older schedules are ignored.
+    private var generation = 0
+    private var rebuilding = false
+    /// Extra seconds a clip may take before the watchdog rebuilds the audio.
+    private let watchdogGrace = 2.0
+    private let maxAttempts = 3
+    // Restarting a voice-processing engine can itself report a configuration
+    // change; allow a few rebuilds in quick succession, then leave it to the
+    // watchdog so this can't loop.
+    private var recentRebuilds: [Date] = []
+    private let maxRebuildsPerBurst = 3
+    private let burstWindow: TimeInterval = 5
 
     private func log(_ message: String) { onLog?(message) }
 
@@ -52,31 +78,61 @@ final class CallAudio {
         #endif
     }
 
-    /// Call from CXProviderDelegate.didActivate (on macOS: right after answering).
-    func start() throws {
-        guard !running else { return }
-        log("audio route: \(Self.routeDescription())")
-        let input = engine.inputNode
+    // MARK: Lifecycle
+
+    /// Build the audio graph (voice processing, player, microphone tap).
+    /// Call when the user answers, before the audio session is activated, so
+    /// voice processing's configuration change happens before anything plays.
+    func prepare() throws {
+        guard !prepared else { return }
         do {
-            try input.setVoiceProcessingEnabled(true)
+            try engine.inputNode.setVoiceProcessingEnabled(true)
             log("voice processing enabled")
         } catch {
             log("voice processing failed: \(error)")
             throw error
         }
-
         engine.attach(player)
+        connectGraph()
+        prepared = true
+        // The engine stops (or loses its output) when the audio configuration
+        // changes: voice processing settling, route changes, Bluetooth.
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            self?.configurationChanged()
+        }
+    }
+
+    /// (Re)connect the player and the microphone tap with the current formats.
+    private func connectGraph() {
+        engine.disconnectNodeOutput(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
 
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
         let inFormat = input.outputFormat(forBus: 0)
-        log("mic format: \(inFormat), output format: \(engine.outputNode.outputFormat(forBus: 0))")
+        log("formats: mic \(inFormat), output \(engine.outputNode.outputFormat(forBus: 0))")
+        guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
+            log("microphone format not available yet")
+            captureConverter = nil
+            return
+        }
         let converter = AVAudioConverter(from: inFormat, to: sendFormat)
         converter?.downmix = true  // voice processing may report several channels
         captureConverter = converter
         input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in
             self?.captured(buffer)
         }
+    }
 
+    /// Call from CXProviderDelegate.didActivate (on macOS: right after answering).
+    func start() throws {
+        try prepare()
+        guard !running else { return }
+        log("audio route: \(Self.routeDescription())")
+        // Formats may have changed since prepare() (the session is active now).
+        connectGraph()
         engine.prepare()
         do {
             try engine.start()
@@ -87,34 +143,54 @@ final class CallAudio {
         player.play()
         running = true
         log("engine started: running=\(engine.isRunning) player playing=\(player.isPlaying)")
-
-        // The engine stops itself when the audio configuration changes (route
-        // change, Bluetooth connecting, CallKit switching speaker/earpiece).
-        // Restart it, or everything played afterwards is silent.
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in
-            self?.restartAfterConfigurationChange()
-        }
     }
 
-    private func restartAfterConfigurationChange() {
-        guard running else { return }
-        log("audio configuration changed (engine running=\(engine.isRunning)); route: \(Self.routeDescription())")
-        guard !engine.isRunning else { return }
+    private func configurationChanged() {
+        let now = Date()
+        recentRebuilds = recentRebuilds.filter { now.timeIntervalSince($0) < burstWindow }
+        guard recentRebuilds.count < maxRebuildsPerBurst else {
+            log("audio configuration changed again (engine running=\(engine.isRunning)); " +
+                "\(recentRebuilds.count) rebuilds in \(Int(burstWindow)) s, leaving it to the watchdog")
+            return
+        }
+        recentRebuilds.append(now)
+        rebuild("audio configuration changed (engine running=\(engine.isRunning))")
+    }
+
+    /// Stop everything, reconnect with the current formats, start again, and
+    /// schedule whatever hadn't been heard yet.
+    private func rebuild(_ reason: String) {
+        guard running, !rebuilding else {
+            if !running { log("\(reason) (not started yet)") }
+            return
+        }
+        rebuilding = true
+        defer { rebuilding = false }
+        log("\(reason): rebuilding audio; route: \(Self.routeDescription())")
+        generation += 1  // completions of the old schedule are ignored
+        player.stop()
+        engine.stop()
+        connectGraph()
+        engine.prepare()
         do {
-            engine.prepare()
             try engine.start()
-            player.play()
-            log("engine restarted: running=\(engine.isRunning)")
         } catch {
             log("engine restart failed: \(error)")
+            return
         }
+        player.play()
+        let pending = items.keys.sorted()
+        log("audio rebuilt: running=\(engine.isRunning), \(pending.count) item(s) to play again")
+        for id in pending { schedule(id) }
     }
 
     func stop() {
-        guard running else { return }
+        guard running || prepared else { return }
         running = false
+        prepared = false
+        generation += 1
+        for item in items.values { item.watchdog?.cancel() }
+        items.removeAll()
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         configObserver = nil
         log("audio stopped")
@@ -157,7 +233,7 @@ final class CallAudio {
         pcm.withUnsafeBytes { raw in
             memcpy(source.int16ChannelData![0], raw.baseAddress!, frames * 2 * channels)
         }
-        schedule(source, completion: completion)
+        enqueue(converting: source, label: "clip", completion: completion)
     }
 
     /// Play an audio file (mp3, wav, m4a...).
@@ -170,7 +246,7 @@ final class CallAudio {
             log("skipped media file: engine running=\(running), couldn't read \(url.lastPathComponent)")
             return DispatchQueue.main.async(execute: completion)
         }
-        schedule(buffer, completion: completion)
+        enqueue(converting: buffer, label: "media", completion: completion)
     }
 
     func play(tone: Tone, completion: @escaping () -> Void) {
@@ -184,30 +260,65 @@ final class CallAudio {
         samples.withUnsafeBufferPointer { ptr in
             buffer.floatChannelData![0].update(from: ptr.baseAddress!, count: samples.count)
         }
-        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
-            DispatchQueue.main.async(execute: completion)
-        }
+        enqueue(buffer, label: "tone \(tone.rawValue)", completion: completion)
     }
 
-    private func schedule(_ source: AVAudioPCMBuffer, completion: @escaping () -> Void) {
+    private func enqueue(converting source: AVAudioPCMBuffer, label: String, completion: @escaping () -> Void) {
         guard let converter = AVAudioConverter(from: source.format, to: playFormat) else {
-            log("skipped clip: no converter from \(source.format)")
+            log("skipped \(label): no converter from \(source.format)")
             return DispatchQueue.main.async(execute: completion)
         }
         converter.downmix = true
         guard let buffer = Self.convert(source, with: converter, endOfStream: true), buffer.frameLength > 0 else {
-            log("skipped clip: conversion from \(source.format) failed")
+            log("skipped \(label): conversion from \(source.format) failed")
             return DispatchQueue.main.async(execute: completion)
         }
-        if !engine.isRunning { restartAfterConfigurationChange() }
-        if !player.isPlaying { player.play() }
-        let seconds = Double(buffer.frameLength) / playFormat.sampleRate
-        log("playing clip: \(source.frameLength) frames @ \(Int(source.format.sampleRate)) Hz -> " +
-            "\(String(format: "%.2f", seconds)) s; engine running=\(engine.isRunning) player playing=\(player.isPlaying)")
-        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            self?.log("clip finished playing")
-            DispatchQueue.main.async(execute: completion)
+        enqueue(buffer, label: label, completion: completion)
+    }
+
+    private func enqueue(_ buffer: AVAudioPCMBuffer, label: String, completion: @escaping () -> Void) {
+        nextItemID += 1
+        items[nextItemID] = Item(buffer: buffer, label: "\(label) #\(nextItemID)", completion: completion)
+        schedule(nextItemID)
+    }
+
+    private func schedule(_ id: Int) {
+        guard var item = items[id] else { return }
+        item.attempts += 1
+        item.watchdog?.cancel()
+        let generation = generation
+        let seconds = Double(item.buffer.frameLength) / item.buffer.format.sampleRate
+        // If it hasn't been heard by then, the output is stuck: rebuild.
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == generation, let stuck = self.items[id] else { return }
+            if stuck.attempts >= self.maxAttempts {
+                self.log("\(stuck.label) still not played after \(stuck.attempts) attempts; giving up")
+                self.complete(id)
+            } else {
+                self.rebuild("\(stuck.label) didn't finish in \(String(format: "%.1f", seconds + self.watchdogGrace)) s")
+            }
         }
+        item.watchdog = watchdog
+        items[id] = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + watchdogGrace, execute: watchdog)
+
+        if !engine.isRunning { log("engine not running before \(item.label)") }
+        if !player.isPlaying { player.play() }
+        log("playing \(item.label): \(String(format: "%.2f", seconds)) s (attempt \(item.attempts)); " +
+            "engine running=\(engine.isRunning) player playing=\(player.isPlaying)")
+        player.scheduleBuffer(item.buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.generation == generation else { return }
+                self.complete(id)
+            }
+        }
+    }
+
+    private func complete(_ id: Int) {
+        guard let item = items.removeValue(forKey: id) else { return }
+        item.watchdog?.cancel()
+        log("\(item.label) finished")
+        item.completion()
     }
 
     private static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter,

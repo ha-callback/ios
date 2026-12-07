@@ -114,6 +114,13 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         log("answered (socket open=\(socketOpen))")
         answered = true
         CallAudio.configureSession()
+        // Build the audio graph now, before iOS activates the audio session,
+        // so voice processing settles before anything plays.
+        do {
+            try audio.prepare()
+        } catch {
+            log("audio prepare failed (will retry on activation): \(error)")
+        }
         if socket == nil { connect() } else { sendReadyIfPossible() }
     }
 
