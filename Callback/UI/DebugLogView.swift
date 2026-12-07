@@ -1,7 +1,7 @@
 import SwiftDependencyInjection
 import SwiftUI
 
-/// Troubleshooting tools, opened from Profile's menu. Add new debug tools
+/// Troubleshooting tools, opened from the Debug button in Settings. Add new debug tools
 /// here as sections.
 struct DebugView: View {
     private let resolver: DependencyContainer

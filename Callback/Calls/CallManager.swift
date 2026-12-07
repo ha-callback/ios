@@ -25,26 +25,38 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 
     @Published private(set) var activeCaller: String?
     @Published private(set) var transcript: [Line] = []
+    /// Calls with Home Assistant show in the Phone app's Recents (a setting).
+    @Published var showsCallsInRecents: Bool {
+        didSet {
+            settings.showsCallsInRecents = showsCallsInRecents
+            let config = provider.configuration
+            config.includesCallsInRecents = showsCallsInRecents
+            provider.configuration = config
+        }
+    }
     @Published private(set) var callInfo: CallInfo?
     /// Why "Talk to Home Assistant" couldn't start a call, for an alert.
     @Published var callError: String?
 
     private let client: HomeAssistantClient
+    private let settings: DeviceSettings
     private let log: DebugLogging
     private let provider: CXProvider
     private let controller = CXCallController()
     private var sessions: [UUID: CallSession] = [:]
     private var ringTimers: [UUID: Timer] = [:]
 
-    init(client: HomeAssistantClient, log: DebugLogging) {
+    init(client: HomeAssistantClient, settings: DeviceSettings, log: DebugLogging) {
         self.client = client
+        self.settings = settings
         self.log = log
+        showsCallsInRecents = settings.showsCallsInRecents
         let config = CXProviderConfiguration()
         config.supportsVideo = false
         config.maximumCallGroups = 1
         config.maximumCallsPerCallGroup = 1
         config.supportedHandleTypes = [.generic]
-        config.includesCallsInRecents = false
+        config.includesCallsInRecents = settings.showsCallsInRecents
         provider = CXProvider(configuration: config)
         super.init()
         provider.setDelegate(self, queue: nil)  // main queue

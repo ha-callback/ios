@@ -35,7 +35,14 @@ extension DependencyContainer {
             )
         }
         resolver.register(CallManager.self, registration: .singleton) { [unowned resolver] in
+            #if os(macOS)
             CallManager(client: resolver.resolveRequired(), log: resolver.resolveRequired())
+            #else
+            CallManager(
+                client: resolver.resolveRequired(), settings: resolver.resolveRequired(),
+                log: resolver.resolveRequired()
+            )
+            #endif
         }
         resolver.register(PushManager.self, registration: .singleton) { [unowned resolver] in
             #if os(macOS)

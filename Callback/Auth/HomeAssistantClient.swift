@@ -152,6 +152,8 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
 protocol DeviceSettings: AnyObject, Sendable {
     /// The device's name in Home Assistant.
     var deviceName: String { get set }
+    /// Whether calls with Home Assistant show in the Phone app's Recents.
+    var showsCallsInRecents: Bool { get set }
 }
 
 final class UserDefaultsDeviceSettings: DeviceSettings, @unchecked Sendable {
@@ -164,6 +166,11 @@ final class UserDefaultsDeviceSettings: DeviceSettings, @unchecked Sendable {
     var deviceName: String {
         get { defaults.string(forKey: "device_name") ?? DeviceInfo.defaultDeviceName }
         set { defaults.set(newValue, forKey: "device_name") }
+    }
+
+    var showsCallsInRecents: Bool {
+        get { defaults.object(forKey: "shows_calls_in_recents") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "shows_calls_in_recents") }
     }
 }
 

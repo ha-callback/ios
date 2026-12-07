@@ -115,6 +115,7 @@ struct StubHomeAssistantClient: HomeAssistantClient {
 
 final class InMemoryDeviceSettings: DeviceSettings, @unchecked Sendable {
     var deviceName: String
+    var showsCallsInRecents = true
 
     init(deviceName: String) {
         self.deviceName = deviceName

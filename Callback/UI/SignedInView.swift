@@ -1,7 +1,7 @@
 import SwiftDependencyInjection
 import SwiftUI
 
-/// Signed in: the Home, Sessions and Profile tabs.
+/// Signed in: the Home, Sessions and Settings tabs.
 struct SignedInView: View {
     private let resolver: DependencyContainer
 
@@ -22,9 +22,9 @@ struct SignedInView: View {
             .tabItem { Label("Sessions", systemImage: "clock.fill") }
 
             NavigationStack {
-                ProfileView(resolver)
+                SettingsView(resolver)
             }
-            .tabItem { Label("Profile", systemImage: "person.crop.circle.fill") }
+            .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
     }
 }

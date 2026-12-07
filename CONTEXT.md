@@ -100,9 +100,9 @@ Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth + QR pairing),
                     Registration asks HA (GET /api/callback/devices) for
                     `relay_url`; HA only sends it when it has no APNs key of
                     its own. A relay that fails doesn't stop registration:
-                    the device is added without push and Profile says so.
+                    the device is added without push and Settings says so.
                     AppState.registrationFailed (error, 404, or relay down) shows
-                    "Retry" in Profile's Home Assistant card; NetworkMonitor (NWPathMonitor)
+                    "Retry" in Settings' Home Assistant card; NetworkMonitor (NWPathMonitor)
                     retries registration when the network comes back.
 Callback/DependencyInjection/
                     DependencyContainer+App (forApp), +Previews (forPreview),
@@ -110,12 +110,16 @@ Callback/DependencyInjection/
 Callback/Calls/     CallHistory (records each call the user spoke on, with HA's call_info:
                     trigger + assistant; cleared on sign-out; AES-GCM encrypted file,
                     key in the keychain), PushManager (PushKit VoIP / macOS alert pushes),
-                    CallManager (CallKit), MacCallManager (macOS call window),
+                    CallManager (CallKit; calls show in Phone's Recents unless switched
+                    off in Settings; tapping one
+                    just opens the app: INStartCallIntent not handled yet),
+                    MacCallManager (macOS call window),
                     CallSession (the WebSocket protocol), CallAudio (engine)
 Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
                     LoginView + LoginViewModel (scan QR / log in with HA),
                     HomeView ("Call home"), SessionsView (call history),
-                    ProfileView ("This device" card with name +
+                    SettingsView ("This device" card with name, "Show calls in
+                    Recents" switch (iOS/visionOS, default on) +
                     satellite entity ID from registration, then server/status card, sign out; trailing Debug button → DebugView with
                     view/share debug log, room for more debug tools), QRScannerSheet,
                     MacCallView, DebugLogView
