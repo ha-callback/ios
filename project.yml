@@ -9,6 +9,10 @@ options:
     iOS: "17.0"
     macOS: "14.0"
     visionOS: "1.0"
+packages:
+  SwiftDependencyInjection:
+    url: https://github.com/squeaky-nose/SwiftDependencyInjection
+    from: 1.0.1
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -22,6 +26,8 @@ targets:
     platform: auto
     supportedDestinations: [iOS, macOS, visionOS]
     sources: [Callback]
+    dependencies:
+      - package: SwiftDependencyInjection
     settings:
       base:
         # Must match the bundle ID registered with APNs / the relay.
@@ -40,9 +46,6 @@ targets:
       properties:
         CFBundleDisplayName: Callback
         LSApplicationCategoryType: public.app-category.utilities
-        # Your deployed push relay (ha-callback/relay). Empty = Home Assistant
-        # pushes directly with its own APNs key ("own build" mode).
-        CallbackRelayURL: "https://relay.example.com"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations~iphone: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:

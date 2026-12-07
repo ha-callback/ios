@@ -7,8 +7,6 @@ import Combine
 import UserNotifications
 
 final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-    static let shared = CallManager()
-
     struct Line: Identifiable {
         let id = UUID()
         let role: String
@@ -20,6 +18,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     @Published private(set) var activeCaller: String?
     @Published private(set) var phase: Phase?
     @Published private(set) var transcript: [Line] = []
+    @Published private(set) var callInfo: CallInfo?
     @Published var muted = false {
         didSet { session?.muted = muted }
     }
@@ -33,10 +32,18 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     private static let answerAction = "ANSWER"
     private static let declineAction = "DECLINE"
 
+    private let client: HomeAssistantClient
+    private let log: DebugLogging
     private var session: CallSession?
     private var notificationID: String?
     private var ringTimer: Timer?
     private var ringtone: NSSound?
+
+    init(client: HomeAssistantClient, log: DebugLogging) {
+        self.client = client
+        self.log = log
+        super.init()
+    }
 
     func registerCategories() {
         let answer = UNNotificationAction(identifier: Self.answerAction, title: "Answer", options: [.foreground])
@@ -87,23 +94,27 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         let ringTimeout = (info["ring_timeout"] as? NSNumber)?.doubleValue ?? 30
         // Notifications can be delivered late (e.g. the Mac was asleep).
         let remaining = ringTimeout - Date().timeIntervalSince(notification.date)
-        DebugLog.shared.log("mac", "call notification \(callID.prefix(6)) from \(caller), \(Int(remaining)) s left to answer")
+        log.log("mac", "call notification \(callID.prefix(6)) from \(caller), \(Int(remaining)) s left to answer")
         guard remaining > 0 else { return }
         if session != nil {
-            Task { await HAClient.decline(callID: callID, reason: "busy") }
+            Task { await client.decline(callID: callID, reason: "busy") }
             return
         }
 
-        let session = CallSession(uuid: UUID(), callID: callID, caller: caller)
+        let session = CallSession(uuid: UUID(), callID: callID, caller: caller, client: client, log: log)
         session.onRemoteEnd = { [weak self] _ in self?.finish() }
         session.onTranscript = { [weak self] role, text in
             self?.transcript.append(Line(role: role, text: text))
+        }
+        session.onCallInfo = { [weak self] info in
+            self?.callInfo = info
         }
         session.onConnected = { [weak self] in self?.phase = .active }
         self.session = session
         notificationID = notification.request.identifier
         activeCaller = caller
         transcript = []
+        callInfo = nil
         muted = false
         phase = .ringing
         // Connect while ringing so Home Assistant can stop the ringing if
@@ -121,16 +132,20 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         guard session == nil else { return }
         Task { @MainActor in
             do {
-                let callID = try await HAClient.startCall()
-                let session = CallSession(uuid: UUID(), callID: callID, caller: "Home Assistant")
+                let callID = try await client.startCall()
+                let session = CallSession(uuid: UUID(), callID: callID, caller: "Home Assistant", client: client, log: log)
                 session.onRemoteEnd = { [weak self] _ in self?.finish() }
                 session.onTranscript = { [weak self] role, text in
                     self?.transcript.append(Line(role: role, text: text))
+                }
+                session.onCallInfo = { [weak self] info in
+                    self?.callInfo = info
                 }
                 session.onConnected = { [weak self] in self?.phase = .active }
                 self.session = session
                 activeCaller = "Home Assistant"
                 transcript = []
+                callInfo = nil
                 muted = false
                 phase = .connecting
                 session.answer()
@@ -156,14 +171,14 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     func decline() {
         guard let session, phase == .ringing else { return }
         session.decline()
-        Task { await HAClient.decline(callID: session.callID, reason: "declined") }
+        Task { await client.decline(callID: session.callID, reason: "declined") }
         finish()
     }
 
     private func missed() {
         guard let session, phase == .ringing else { return }
         session.decline(reason: "missed")
-        Task { await HAClient.decline(callID: session.callID, reason: "missed") }
+        Task { await client.decline(callID: session.callID, reason: "missed") }
         finish()
     }
 
@@ -175,7 +190,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     private func finish() {
-        DebugLog.shared.log("mac", "call finished")
+        log.log("mac", "call finished")
         stopRinging()
         if let notificationID {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationID])
@@ -197,6 +212,18 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         ringTimer = nil
         ringtone?.stop()
         ringtone = nil
+    }
+}
+#endif
+
+#if os(macOS)
+extension CallManager {
+    /// Show a call in SwiftUI previews, without notifications or Home Assistant.
+    func showForPreview(caller: String?, phase: Phase? = .active, transcript: [Line] = [], info: CallInfo? = nil) {
+        activeCaller = caller
+        self.phase = phase
+        self.transcript = transcript
+        callInfo = info
     }
 }
 #endif

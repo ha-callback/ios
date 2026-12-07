@@ -41,9 +41,11 @@ Open `Callback.xcodeproj` and set your team. Then check `project.yml`:
 
 - `PRODUCT_BUNDLE_IDENTIFIER`: your App ID. The same ID is used on every
   platform, so one purchase covers iPhone, iPad, Mac and Vision Pro.
-- `CallbackRelayURL`: your deployed relay. Leave it empty for a personal
-  build, and pick "My own build of the app" in the integration, which then
-  pushes with your APNs key itself.
+
+The app doesn't have a relay address built in: Home Assistant tells it which
+relay to use. For a personal build, pick "My own build of the app" in the
+integration, which then pushes with your APNs key itself. For an App Store
+build, set "Push relay" in the integration's options to your deployed relay.
 
 Push notifications don't work in the simulator. Test on real devices.
 Xcode builds use the APNs sandbox and TestFlight/App Store builds use

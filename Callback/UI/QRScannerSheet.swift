@@ -110,4 +110,8 @@ struct QRScannerSheet: View {
         }
     }
 }
+
+#Preview {
+    QRScannerSheet { _ in }
+}
 #endif

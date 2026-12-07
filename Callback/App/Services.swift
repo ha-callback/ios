@@ -1,0 +1,63 @@
+import AVFoundation
+import Foundation
+import Network
+
+/// Whether the app may use the microphone, and asking for it.
+protocol MicrophonePermission: Sendable {
+    var isGranted: Bool { get }
+    func request() async -> Bool
+}
+
+struct SystemMicrophonePermission: MicrophonePermission {
+    var isGranted: Bool { AVAudioApplication.shared.recordPermission == .granted }
+
+    func request() async -> Bool {
+        await AVAudioApplication.requestRecordPermission()
+    }
+}
+
+/// This device's push token (VoIP on iPhone, iPad and Vision Pro; a regular
+/// device token on the Mac).
+protocol PushTokenProvider: AnyObject {
+    var token: String? { get }
+    /// Called whenever the token changes (including to nil).
+    var onTokenChange: ((String?) -> Void)? { get set }
+}
+
+/// The app's debug log (see DebugLog).
+protocol DebugLogging: AnyObject, Sendable {
+    /// Add a line, e.g. `log.log("call", "socket open")`.
+    func log(_ category: String, _ message: String)
+    var entries: [String] { get }
+    func clear()
+    /// The log with a header describing the app and device (no secrets).
+    func export(header: [String: String]) -> String
+}
+
+/// Tells the app when the network comes back, so a registration that failed
+/// while offline can be retried.
+protocol NetworkMonitor: AnyObject {
+    /// Called on the main thread when the network becomes usable again.
+    var onReconnect: (() -> Void)? { get set }
+}
+
+final class PathNetworkMonitor: NetworkMonitor {
+    var onReconnect: (() -> Void)?
+    private let monitor = NWPathMonitor()
+    private var wasSatisfied: Bool?
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // Only a change from offline to online, not the first report.
+                if satisfied, self.wasSatisfied == false { self.onReconnect?() }
+                self.wasSatisfied = satisfied
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "network-monitor"))
+    }
+
+    deinit { monitor.cancel() }
+}

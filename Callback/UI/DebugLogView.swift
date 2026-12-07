@@ -1,44 +1,63 @@
+import SwiftDependencyInjection
 import SwiftUI
 
-/// "Share debug log" and "View debug log", for troubleshooting.
+/// Troubleshooting tools, opened from Profile's menu. Add new debug tools
+/// here as sections.
+struct DebugView: View {
+    private let resolver: DependencyContainer
+
+    init(_ resolver: DependencyContainer) {
+        self.resolver = resolver
+    }
+
+    var body: some View {
+        Form {
+            DebugLogSection(resolver)
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Debug")
+    }
+}
+
+/// "View debug log" and "Share debug log".
 struct DebugLogSection: View {
-    @EnvironmentObject private var state: AppState
+    private let log: DebugLogging
+    @ObservedObject private var state: AppState
+
+    init(_ resolver: DependencyContainer) {
+        log = resolver.resolveRequired()
+        state = resolver.resolveRequired()
+    }
 
     var body: some View {
         Section {
+            NavigationLink {
+                DebugLogView(log: log)
+            } label: {
+                Label("View debug log", systemImage: "doc.text.magnifyingglass")
+            }
             ShareLink(
-                item: DebugLogFile(header: header),
+                item: DebugLogFile(log: log, header: state.debugLogHeader),
                 preview: SharePreview("Callback debug log", image: Image(systemName: "doc.text"))
             ) {
                 Label("Share debug log", systemImage: "square.and.arrow.up")
             }
-            NavigationLink {
-                DebugLogView()
-            } label: {
-                Label("View debug log", systemImage: "doc.text.magnifyingglass")
-            }
         } header: {
-            Text("Debug")
+            Text("Debug log")
         } footer: {
             Text("The log covers calls, push and pairing. It contains no passwords or tokens.")
         }
     }
-
-    /// Context for whoever reads the log (no secrets).
-    private var header: [String: String] {
-        [
-            "Device": HAClient.deviceDescription,
-            "Server": state.session?.baseURL.host() ?? "not signed in",
-            "Registration": state.registration,
-            "Push token": PushManager.shared.token == nil ? "none" : "received",
-            "APNs environment": APSEnvironment.isSandbox ? "sandbox" : "production",
-            "Relay": RelayClient.url?.host() ?? "none (direct push)",
-        ]
-    }
 }
 
 struct DebugLogView: View {
-    @State private var lines: [String] = DebugLog.shared.entries
+    private let log: DebugLogging
+    @State private var lines: [String]
+
+    init(log: DebugLogging) {
+        self.log = log
+        _lines = State(initialValue: log.entries)
+    }
 
     var body: some View {
         List {
@@ -54,14 +73,32 @@ struct DebugLogView: View {
         .navigationTitle("Debug log")
         .toolbar {
             ToolbarItem {
-                Button("Refresh") { lines = DebugLog.shared.entries }
+                Button("Refresh") { lines = log.entries }
             }
             ToolbarItem {
                 Button("Clear", role: .destructive) {
-                    DebugLog.shared.clear()
+                    log.clear()
                     lines = []
                 }
             }
         }
+    }
+}
+
+#Preview("Debug") {
+    NavigationStack {
+        DebugView(.forPreview())
+    }
+}
+
+#Preview("Debug log") {
+    NavigationStack {
+        DebugLogView(log: InMemoryDebugLog(lines: InMemoryDebugLog.sampleLines))
+    }
+}
+
+#Preview("Empty debug log") {
+    NavigationStack {
+        DebugLogView(log: InMemoryDebugLog())
     }
 }

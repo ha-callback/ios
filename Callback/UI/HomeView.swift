@@ -1,71 +1,86 @@
+import SwiftDependencyInjection
 import SwiftUI
 
+/// The Home tab: one big button to call Home Assistant (or hang up).
 struct HomeView: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var calls: CallManager
+    @ObservedObject private var state: AppState
+    @ObservedObject private var calls: CallManager
+
+    init(_ resolver: DependencyContainer) {
+        state = resolver.resolveRequired()
+        calls = resolver.resolveRequired()
+    }
 
     var body: some View {
-        Form {
-            Section("Home Assistant") {
-                LabeledContent("Server", value: state.session?.baseURL.host() ?? "")
-                LabeledContent("Status", value: state.registration)
-                TextField("Name in Home Assistant", text: $state.deviceName)
-                    .onSubmit { Task { await state.register() } }
+        ScrollView {
+            VStack(spacing: 32) {
+                callButton
+                    .padding(.top, 48)
+                Text(caption)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
             }
-
-            if !state.microphoneAllowed {
-                Section {
-                    Button("Allow microphone") { Task { await state.requestMicrophone() } }
-                } footer: {
-                    Text("Needed so Home Assistant can hear your answers.")
-                }
-            }
-
-            if let caller = calls.activeCaller {
-                Section("On a call with \(caller)") {
-                    Button("Hang up", role: .destructive) { calls.endActiveCall() }
-                }
-            } else {
-                Section {
-                    Button {
-                        Task {
-                            if !state.microphoneAllowed { await state.requestMicrophone() }
-                            calls.startCallToHomeAssistant()
-                        }
-                    } label: {
-                        Label("Talk to Home Assistant", systemImage: "phone.arrow.up.right.fill")
-                    }
-                } footer: {
-                    Text("Calls your Home Assistant's assistant. Ask anything it can do, like \"How many lights are on?\" The call stays open until you hang up or stay quiet.")
-                }
-            }
-
-            if !calls.transcript.isEmpty {
-                Section("Last call") {
-                    ForEach(calls.transcript) { line in
-                        HStack(alignment: .top) {
-                            Image(systemName: line.role == "user" ? "person.fill" : "house.fill")
-                                .foregroundStyle(line.role == "user" ? .blue : .orange)
-                            Text(line.text)
-                        }
-                    }
-                }
-            }
-
-            Section {
-                Button("Register again") { Task { await state.register() } }
-                Button("Sign out", role: .destructive) { Task { await state.signOut() } }
-            } footer: {
-                Text("Use the \"Test call\" button on this phone's device page in Home Assistant to try it.")
-            }
-
-            DebugLogSection()
+            .padding(24)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle("Callback")
+        .navigationTitle("Home")
         .alert("Couldn't start the call", isPresented: Binding(
             get: { calls.callError != nil }, set: { if !$0 { calls.callError = nil } }
         )) {
             Button("OK") { calls.callError = nil }
         } message: { Text(calls.callError ?? "") }
+    }
+
+    private var onCall: Bool { calls.activeCaller != nil }
+
+    private var callButton: some View {
+        Button {
+            if onCall {
+                calls.endActiveCall()
+            } else {
+                Task {
+                    if !state.microphoneAllowed { await state.requestMicrophone() }
+                    calls.startCallToHomeAssistant()
+                }
+            }
+        } label: {
+            VStack(spacing: 12) {
+                Image(systemName: onCall ? "phone.down.fill" : "phone.fill")
+                    .font(.system(size: 64, weight: .semibold))
+                Text(onCall ? "Hang up" : "Call home")
+                    .font(.title2.bold())
+            }
+            .foregroundStyle(.white)
+            .frame(width: 220, height: 220)
+            .background(onCall ? Color.red : Color.green, in: Circle())
+            .shadow(color: (onCall ? Color.red : Color.green).opacity(0.35), radius: 16, y: 8)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(onCall ? "Hang up" : "Call home")
+        .animation(.default, value: onCall)
+    }
+
+    private var caption: String {
+        if let caller = calls.activeCaller {
+            return "On a call with \(caller). What's said appears in Sessions."
+        }
+        return "Talk to your Home Assistant's assistant. Ask anything it can do, like \"How many lights are on?\" The call stays open until you hang up or stay quiet."
+    }
+}
+
+#Preview("Home") {
+    NavigationStack {
+        HomeView(.forPreview())
+    }
+}
+
+#Preview("On a call") {
+    let resolver = DependencyContainer.forPreview()
+    resolver.resolveRequired(CallManager.self).showForPreview(caller: "Home Assistant")
+    return NavigationStack {
+        HomeView(resolver)
     }
 }

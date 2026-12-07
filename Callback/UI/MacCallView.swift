@@ -1,10 +1,15 @@
 #if os(macOS)
+import SwiftDependencyInjection
 import SwiftUI
 
 /// The Mac's call window: ringing, then the conversation.
 struct MacCallView: View {
-    @EnvironmentObject private var calls: CallManager
+    @ObservedObject private var calls: CallManager
     @Environment(\.dismissWindow) private var dismissWindow
+
+    init(_ resolver: DependencyContainer) {
+        calls = resolver.resolveRequired()
+    }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -68,5 +73,21 @@ struct MacCallView: View {
         .tint(color)
         .controlSize(.large)
     }
+}
+
+#Preview("Ringing") {
+    let resolver = DependencyContainer.forPreview()
+    resolver.resolveRequired(CallManager.self).showForPreview(caller: "Home Assistant", phase: .ringing)
+    return MacCallView(resolver)
+}
+
+#Preview("On a call") {
+    let resolver = DependencyContainer.forPreview()
+    resolver.resolveRequired(CallManager.self).showForPreview(
+        caller: "Home Assistant",
+        phase: .active,
+        transcript: CallManager.Line.previewTranscript
+    )
+    return MacCallView(resolver)
 }
 #endif

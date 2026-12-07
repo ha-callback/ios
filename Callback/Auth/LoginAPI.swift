@@ -51,7 +51,7 @@ struct OAuthRequest {
     }
 
     /// Check the callback (state, error) and exchange the code for tokens.
-    func complete(with callback: URL) async throws -> HASession {
+    func complete(with callback: URL, login: LoginService) async throws -> HASession {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
         if let error = value("error") {
@@ -63,11 +63,20 @@ struct OAuthRequest {
         guard let code = value("code") else {
             throw HTTPError(status: 0, message: "Home Assistant didn't return a sign-in code.")
         }
-        return try await LoginAPI.exchange(code: code, verifier: codeVerifier, baseURL: baseURL)
+        return try await login.exchange(code: code, verifier: codeVerifier, baseURL: baseURL)
     }
 }
 
-enum LoginAPI {
+/// Home Assistant's sign-in endpoints.
+protocol LoginService: Sendable {
+    func checkServer(baseURL: URL) async throws
+    func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession
+    func refresh(_ s: HASession) async throws -> HASession
+    func pair(baseURL: URL, code: String) async throws -> HASession
+    func revoke(_ s: HASession) async
+}
+
+struct LoginAPI: LoginService {
     static func clientID(for baseURL: URL) -> String {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         comps.path = "/"
@@ -88,9 +97,7 @@ enum LoginAPI {
         clientID(for: baseURL) + "api/callback/oauth/redirect"
     }
 
-    /// Check the server is reachable and runs a Callback integration with
-    /// "Sign in with Home Assistant" support, before opening the login page.
-    static func checkServer(baseURL: URL) async throws {
+    func checkServer(baseURL: URL) async throws {
         do {
             _ = try await HTTP.send(baseURL.appending(path: "api/callback/oauth/redirect"), method: "GET")
         } catch let error as HTTPError where error.status == 400 {
@@ -102,8 +109,8 @@ enum LoginAPI {
         }
     }
 
-    static func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession {
-        let client = clientID(for: baseURL)
+    func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession {
+        let client = Self.clientID(for: baseURL)
         let result = try await HTTP.send(
             baseURL.appending(path: "auth/token"),
             form: [
@@ -111,28 +118,27 @@ enum LoginAPI {
                 "client_id": client, "code_verifier": verifier,
             ]
         )
-        return try session(from: result, baseURL: baseURL, clientID: client, refreshToken: nil)
+        return try Self.session(from: result, baseURL: baseURL, clientID: client, refreshToken: nil)
     }
 
-    static func refresh(_ s: HASession) async throws -> HASession {
+    func refresh(_ s: HASession) async throws -> HASession {
         let result = try await HTTP.send(
             s.baseURL.appending(path: "auth/token"),
             form: ["grant_type": "refresh_token", "refresh_token": s.refreshToken, "client_id": s.clientID]
         )
-        return try session(from: result, baseURL: s.baseURL, clientID: s.clientID, refreshToken: s.refreshToken)
+        return try Self.session(from: result, baseURL: s.baseURL, clientID: s.clientID, refreshToken: s.refreshToken)
     }
 
-    /// Redeem a one-time code from the "Pairing QR code" image in Home Assistant.
-    static func pair(baseURL: URL, code: String) async throws -> HASession {
-        let client = clientID(for: baseURL)
+    func pair(baseURL: URL, code: String) async throws -> HASession {
+        let client = Self.clientID(for: baseURL)
         let result = try await HTTP.send(
             baseURL.appending(path: "api/callback/pair"),
             json: ["code": code, "client_id": client]
         )
-        return try session(from: result, baseURL: baseURL, clientID: client, refreshToken: nil)
+        return try Self.session(from: result, baseURL: baseURL, clientID: client, refreshToken: nil)
     }
 
-    static func revoke(_ s: HASession) async {
+    func revoke(_ s: HASession) async {
         _ = try? await HTTP.send(s.baseURL.appending(path: "auth/revoke"), form: ["token": s.refreshToken])
     }
 

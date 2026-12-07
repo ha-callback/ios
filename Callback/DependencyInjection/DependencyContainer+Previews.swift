@@ -1,0 +1,47 @@
+import Foundation
+import SwiftDependencyInjection
+
+extension DependencyContainer {
+    /// For SwiftUI previews: the app's container with in-memory services, so
+    /// nothing touches the network, the keychain, push or the microphone.
+    static func forPreview(
+        signedIn: Bool = true,
+        microphoneAllowed: Bool = true,
+        registrationFails: Bool = false,
+        logLines: [String] = InMemoryDebugLog.sampleLines,
+        callHistory: [CallRecord] = CallRecord.previewHistory
+    ) -> DependencyContainer {
+        let resolver = DependencyContainer.forApp()
+        resolver.register(DebugLogging.self, registration: .singleton) {
+            InMemoryDebugLog(lines: logLines)
+        }
+        resolver.register(LoginService.self, registration: .singleton) {
+            StubLoginService()
+        }
+        resolver.register(SessionStore.self, registration: .singleton) {
+            InMemorySessionStore(session: signedIn ? .preview : nil)
+        }
+        resolver.register(RelayService.self, registration: .singleton) {
+            RelayClient()
+        }
+        resolver.register(DeviceSettings.self, registration: .singleton) {
+            InMemoryDeviceSettings(deviceName: "Preview iPhone")
+        }
+        resolver.register(MicrophonePermission.self, registration: .singleton) {
+            FixedMicrophonePermission(isGranted: microphoneAllowed)
+        }
+        resolver.register(HomeAssistantClient.self, registration: .singleton) {
+            StubHomeAssistantClient(registrationFails: registrationFails)
+        }
+        resolver.register(NetworkMonitor.self, registration: .singleton) {
+            StubNetworkMonitor()
+        }
+        resolver.register(PushTokenProvider.self, registration: .singleton) {
+            StubPushTokenProvider(token: "preview-push-token")
+        }
+        resolver.register(CallHistoryStore.self, registration: .singleton) {
+            InMemoryCallHistoryStore(records: callHistory)
+        }
+        return resolver
+    }
+}

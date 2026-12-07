@@ -15,15 +15,24 @@ enum AuthError: LocalizedError {
     var errorDescription: String? { "Not signed in to Home Assistant" }
 }
 
-/// Owns the session and refreshes the access token, one refresh at a time.
-actor TokenStore {
-    static let shared = TokenStore()
+/// Holds the signed-in session and hands out valid access tokens.
+protocol SessionStore: Sendable {
+    var current: HASession? { get async }
+    func set(_ new: HASession?) async
+    func validSession() async throws -> HASession
+}
+
+/// Owns the session (in the keychain) and refreshes the access token, one
+/// refresh at a time.
+actor TokenStore: SessionStore {
     private static let key = "session"
 
+    private let login: LoginService
     private var session: HASession?
     private var refreshTask: Task<HASession, Error>?
 
-    init() {
+    init(login: LoginService) {
+        self.login = login
         if let data = Keychain.load(Self.key) {
             session = try? JSONDecoder().decode(HASession.self, from: data)
         }
@@ -41,13 +50,12 @@ actor TokenStore {
         }
     }
 
-    /// A session whose access token is valid for at least another minute.
     func validSession() async throws -> HASession {
         guard let session else { throw AuthError.signedOut }
         if session.expiresAt.timeIntervalSinceNow > 60 { return session }
         if let refreshTask { return try await refreshTask.value }
 
-        let task = Task { try await LoginAPI.refresh(session) }
+        let task = Task { [login] in try await login.refresh(session) }
         refreshTask = task
         defer { refreshTask = nil }
         do {

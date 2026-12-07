@@ -1,29 +1,100 @@
-import AVFoundation
 import Foundation
+import SwiftDependencyInjection
 
 @MainActor
 final class AppState: ObservableObject {
     @Published private(set) var session: HASession?
     @Published private(set) var registration: String = "Not registered"
-    @Published var deviceName: String = HAClient.deviceName {
-        didSet { HAClient.deviceName = deviceName }
+    /// The last registration failed, or registered without push because the
+    /// relay didn't answer. Shows "Retry" and registers again when the
+    /// network comes back.
+    @Published private(set) var registrationFailed = false
+    /// This phone's satellite entity in Home Assistant, e.g.
+    /// "assist_satellite.iphone_15_pro"; nil until registered.
+    @Published private(set) var entityID: String?
+    @Published var deviceName: String {
+        didSet { settings.deviceName = deviceName }
     }
-    @Published private(set) var microphoneAllowed =
-        AVAudioApplication.shared.recordPermission == .granted
+    @Published private(set) var microphoneAllowed: Bool
     /// A pairing request is running (QR code, pasted link or Camera app).
     @Published private(set) var pairing = false
     /// Why the last pairing attempt failed, for an alert.
     @Published var pairingError: String?
 
-    init() {
-        Task { session = await TokenStore.shared.current; await register() }
-        PushManager.shared.onTokenChange = { [weak self] _ in
+    private let sessions: SessionStore
+    private let login: LoginService
+    private let client: HomeAssistantClient
+    private let relay: RelayService
+    private let push: PushTokenProvider
+    private let settings: DeviceSettings
+    private let microphone: MicrophonePermission
+    private let history: CallHistory
+    private let network: NetworkMonitor
+    let log: DebugLogging
+    /// The push relay Home Assistant asked for at the last registration.
+    private var relayHost: String?
+
+    init(
+        sessions: SessionStore,
+        login: LoginService,
+        client: HomeAssistantClient,
+        relay: RelayService,
+        push: PushTokenProvider,
+        settings: DeviceSettings,
+        microphone: MicrophonePermission,
+        history: CallHistory,
+        network: NetworkMonitor,
+        log: DebugLogging
+    ) {
+        self.sessions = sessions
+        self.login = login
+        self.client = client
+        self.relay = relay
+        self.push = push
+        self.settings = settings
+        self.microphone = microphone
+        self.history = history
+        self.network = network
+        self.log = log
+        deviceName = settings.deviceName
+        microphoneAllowed = microphone.isGranted
+        Task { session = await sessions.current; await register() }
+        push.onTokenChange = { [weak self] _ in
             Task { await self?.register() }
+        }
+        network.onReconnect = { [weak self] in
+            guard let self, registrationFailed, session != nil else { return }
+            log.log("app", "network is back; registering again")
+            Task { await self.register() }
         }
     }
 
+    convenience init(_ resolver: DependencyContainer) {
+        self.init(
+            sessions: resolver.resolveRequired(),
+            login: resolver.resolveRequired(),
+            client: resolver.resolveRequired(),
+            relay: resolver.resolveRequired(),
+            push: resolver.resolveRequired(),
+            settings: resolver.resolveRequired(),
+            microphone: resolver.resolveRequired(),
+            history: resolver.resolveRequired(),
+            network: resolver.resolveRequired(),
+            log: resolver.resolveRequired()
+        )
+    }
+
+    /// Sign in on Home Assistant's own login page (see OAuthRequest).
+    /// `authenticate` shows the system sign-in sheet and returns its callback.
+    func signIn(baseURL url: URL, authenticate: (OAuthRequest) async throws -> URL) async throws {
+        try await login.checkServer(baseURL: url)
+        let request = OAuthRequest(baseURL: url)
+        let callback = try await authenticate(request)
+        await signedIn(try await request.complete(with: callback, login: login))
+    }
+
     func signedIn(_ new: HASession) async {
-        await TokenStore.shared.set(new)
+        await sessions.set(new)
         session = new
         await requestMicrophone()
         await register()
@@ -48,7 +119,7 @@ final class AppState: ObservableObject {
         pairing = true
         defer { pairing = false }
         do {
-            await signedIn(try await LoginAPI.pair(baseURL: url, code: code))
+            await signedIn(try await login.pair(baseURL: url, code: code))
         } catch {
             pairingError = Self.describePairingError(error, host: url.host() ?? urlText)
         }
@@ -77,35 +148,63 @@ final class AppState: ObservableObject {
     }
 
     func register() async {
-        guard await TokenStore.shared.current != nil else {
+        guard await sessions.current != nil else {
             session = nil
             return
         }
-        let token = PushManager.shared.token
+        let token = push.token
         do {
-            try await HAClient.register(voipToken: token)
-            registration = token == nil ? "Registered, waiting for push token" : "Ready to receive calls"
+            let result = try await client.register(voipToken: token)
+            relayHost = result.relayURL?.host()
+            entityID = result.entityID
+            registrationFailed = result.relayError != nil
+            if token == nil {
+                registration = "Registered, waiting for push token"
+            } else if let relayError = result.relayError {
+                registration = "Registered, but calls can't reach this phone yet: the push relay " +
+                    "(\(relayHost ?? "unknown")) didn't answer. \(relayError)"
+            } else {
+                registration = "Ready to receive calls"
+            }
         } catch AuthError.signedOut {
             session = nil
         } catch let error as HTTPError where error.status == 404 {
+            registrationFailed = true
             registration = "Install the Callback integration in Home Assistant"
         } catch {
+            registrationFailed = true
             registration = "Registration failed: \(error.localizedDescription)"
         }
-        DebugLog.shared.log("app", "registration: \(registration)")
+        log.log("app", "registration: \(registration)")
     }
 
     func requestMicrophone() async {
-        microphoneAllowed = await AVAudioApplication.requestRecordPermission()
+        microphoneAllowed = await microphone.request()
     }
 
     func signOut() async {
-        await HAClient.unregister()
-        let current = await TokenStore.shared.current
-        if let current { await LoginAPI.revoke(current) }
-        await TokenStore.shared.set(nil)
-        RelayClient.clearCache()
+        await client.unregister()
+        let current = await sessions.current
+        if let current { await login.revoke(current) }
+        await sessions.set(nil)
+        relay.clearCache()
+        // The calls belong to the account that's leaving.
+        history.clear()
         session = nil
         registration = "Not registered"
+        registrationFailed = false
+        entityID = nil
+    }
+
+    /// Context for whoever reads a shared debug log (no secrets).
+    var debugLogHeader: [String: String] {
+        [
+            "Device": DeviceInfo.deviceDescription,
+            "Server": session?.baseURL.host() ?? "not signed in",
+            "Registration": registration,
+            "Push token": push.token == nil ? "none" : "received",
+            "APNs environment": APSEnvironment.isSandbox ? "sandbox" : "production",
+            "Relay": relayHost ?? "none (direct push)",
+        ]
     }
 }

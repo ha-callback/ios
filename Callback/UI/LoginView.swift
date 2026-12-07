@@ -1,151 +1,158 @@
 import AuthenticationServices
+import SwiftDependencyInjection
 import SwiftUI
 
-struct RootView: View {
-    @EnvironmentObject private var state: AppState
-    #if os(macOS)
-    @EnvironmentObject private var calls: CallManager
-    @Environment(\.openWindow) private var openWindow
-    #endif
-
-    var body: some View {
-        NavigationStack {
-            if state.session == nil { LoginView() } else { HomeView() }
-        }
-        #if os(macOS)
-        .onAppear { calls.openCallWindow = { openWindow(id: CallWindowID.value) } }
-        #endif
-        .onOpenURL { url in
-            // "Sign in with Home Assistant" results go to the sign-in sheet,
-            // not here; ignore one that arrives anyway (e.g. a stale page).
-            guard url.host() != "auth-callback" else { return }
-            // QR code scanned with the Camera app, or the link in Home
-            // Assistant's pairing notification opened on this device.
-            Task { await state.pair(link: url.absoluteString) }
-        }
-        .overlay {
-            if state.pairing {
-                ProgressView("Pairing with Home Assistant…")
-                    .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            }
-        }
-        .alert("Couldn't pair", isPresented: Binding(
-            get: { state.pairingError != nil }, set: { if !$0 { state.pairingError = nil } }
-        )) {
-            Button("OK") { state.pairingError = nil }
-        } message: { Text(state.pairingError ?? "") }
-    }
-}
-
+/// The signed-out screen: two ways to connect to Home Assistant.
 struct LoginView: View {
-    @EnvironmentObject private var state: AppState
+    private let resolver: DependencyContainer
+    @ObservedObject private var state: AppState
+    @StateObject private var viewModel: LoginViewModel
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @State private var showingDebugLog = false
 
-    @State private var serverText = "http://homeassistant.local:8123"
-    @State private var signingIn = false
-    @State private var signInError: String?
-    @State private var scanning = false
+    init(_ resolver: DependencyContainer, viewModel: LoginViewModel? = nil) {
+        self.resolver = resolver
+        state = resolver.resolveRequired()
+        _viewModel = StateObject(wrappedValue: viewModel ?? LoginViewModel(resolver))
+    }
+
+    private var busy: Bool { state.pairing || viewModel.signingIn }
 
     var body: some View {
-        Form {
-            Section {
-                #if os(iOS)
-                Button {
-                    scanning = true
-                } label: {
-                    Label("Scan pairing QR code", systemImage: "qrcode.viewfinder")
-                }
-                .disabled(state.pairing || signingIn)
-                #endif
-                PasteButton(payloadType: String.self) { strings in
-                    guard let link = strings.first else { return }
-                    Task { @MainActor in await state.pair(link: link.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                }
-                .disabled(state.pairing || signingIn)
-            } header: {
-                Text("Pair without a password")
-            } footer: {
-                Text(pairingHelp)
+        VStack(spacing: 32) {
+            Spacer()
+            welcome
+            Spacer()
+            buttons
+        }
+        .padding(24)
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
+        .toolbar { debugMenu }
+        .navigationDestination(isPresented: $showingDebugLog) {
+            DebugLogView(log: state.log)
+        }
+        .alert("Log in with Home Assistant", isPresented: $viewModel.askingForServer) {
+            TextField(LoginViewModel.serverExample, text: $viewModel.serverText)
+                .urlEntry()
+            Button("Cancel", role: .cancel) {}
+            Button("Continue") { Task { await signIn() } }
+        } message: {
+            Text("Enter your Home Assistant's address. Its own login page opens next.")
+        }
+        .alert("Couldn't log in", isPresented: Binding(
+            get: { viewModel.signInError != nil }, set: { if !$0 { viewModel.signInError = nil } }
+        )) {
+            Button("OK") { viewModel.signInError = nil }
+        } message: { Text(viewModel.signInError ?? "") }
+        #if os(iOS)
+        .sheet(isPresented: $viewModel.scanning) {
+            QRScannerSheet { text in
+                Task { await viewModel.pair(link: text) }
             }
+        }
+        #endif
+    }
 
-            Section {
-                TextField("Server URL", text: $serverText)
-                    .urlEntry()
-                    .onSubmit { Task { await signIn() } }
-                Button {
-                    Task { await signIn() }
-                } label: {
-                    HStack {
-                        Label("Sign in with Home Assistant", systemImage: "person.badge.key")
-                        if signingIn {
-                            Spacer()
-                            ProgressView()
-                        }
+    private var welcome: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "phone.badge.waveform.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(.orange)
+                .symbolRenderingMode(.hierarchical)
+            Text("Callback")
+                .font(.largeTitle.bold())
+            Text("Home Assistant calls you, asks a question and acts on your answer.")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 12) {
+            pairButton
+                .buttonStyle(.borderedProminent)
+            Button {
+                viewModel.logInWithHomeAssistant()
+            } label: {
+                HStack {
+                    Label("Log in with Home Assistant", systemImage: "person.badge.key")
+                    if viewModel.signingIn {
+                        ProgressView()
                     }
                 }
-                .disabled(signingIn || state.pairing)
-            } header: {
-                Text("Or sign in with your Home Assistant account")
-            } footer: {
-                Text("Opens your Home Assistant's own login page. Any login method it uses works, including two-factor authentication. Your password is never seen by this app.")
+                .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.bordered)
+            Text(pairingHelp)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+        }
+        .controlSize(.large)
+        .disabled(busy)
+    }
 
-            DebugLogSection()
-        }
-        .formStyle(.grouped)
-        .navigationTitle("Callback")
-        .alert("Couldn't sign in", isPresented: Binding(
-            get: { signInError != nil }, set: { if !$0 { signInError = nil } }
-        )) {
-            Button("OK") { signInError = nil }
-        } message: { Text(signInError ?? "") }
+    /// Scan the pairing QR code on iPhone and iPad; Macs and Vision Pro have
+    /// no scanner, so they paste the pairing link instead.
+    @ViewBuilder
+    private var pairButton: some View {
         #if os(iOS)
-        .sheet(isPresented: $scanning) {
-            QRScannerSheet { text in
-                scanning = false
-                Task { await state.pair(link: text) }
-            }
+        Button {
+            viewModel.scanQRCode()
+        } label: {
+            Label("Scan QR code", systemImage: "qrcode.viewfinder")
+                .frame(maxWidth: .infinity)
         }
+        #else
+        PasteButton(payloadType: String.self) { strings in
+            guard let link = strings.first else { return }
+            Task { @MainActor in await viewModel.pair(link: link) }
+        }
+        .labelStyle(.titleAndIcon)
         #endif
     }
 
     private var pairingHelp: String {
         #if os(iOS)
-        return "In Home Assistant open the Callback device, press \"New pairing code\" and scan the QR code. No password needed."
+        return "To get a QR code, open the Callback device in Home Assistant and press \"New pairing code\"."
         #else
         return "In Home Assistant open the Callback device and press \"New pairing code\". Open the link in the notification that appears on this device, or copy it and paste it here."
         #endif
     }
 
-    /// OAuth sign-in on Home Assistant's own login page (see OAuthRequest).
-    private func signIn() async {
-        guard !signingIn else { return }
-        guard let url = LoginAPI.normalize(serverText) else {
-            signInError = "Enter your Home Assistant URL, for example http://homeassistant.local:8123"
-            return
+    private var debugMenu: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                ShareLink(
+                    item: DebugLogFile(log: state.log, header: state.debugLogHeader),
+                    preview: SharePreview("Callback debug log", image: Image(systemName: "doc.text"))
+                ) {
+                    Label("Share debug log", systemImage: "square.and.arrow.up")
+                }
+                Button {
+                    showingDebugLog = true
+                } label: {
+                    Label("View debug log", systemImage: "doc.text.magnifyingglass")
+                }
+            } label: {
+                Label("Debug", systemImage: "ladybug")
+            }
         }
-        signingIn = true
-        defer { signingIn = false }
-        do {
-            try await LoginAPI.checkServer(baseURL: url)
-            let request = OAuthRequest(baseURL: url)
+    }
+
+    /// Log in on Home Assistant's own login page (see OAuthRequest).
+    private func signIn() async {
+        await viewModel.signIn { request in
             // Ephemeral: no "wants to use ... to sign in" prompt, and nothing
             // is shared with Safari. Password managers still fill the form.
-            let callback = try await webAuthenticationSession.authenticate(
+            try await webAuthenticationSession.authenticate(
                 using: request.authorizeURL,
                 callbackURLScheme: OAuthRequest.callbackScheme,
                 preferredBrowserSession: .ephemeral
             )
-            await state.signedIn(try await request.complete(with: callback))
-        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-            return  // the user closed the sheet
-        } catch is URLError {
-            signInError = "Couldn't reach Home Assistant at \(url.host() ?? serverText). If that's a local " +
-                "address, connect this device to the same network (and allow Local Network access for " +
-                "Callback in Settings); away from home, use your remote URL."
-        } catch {
-            signInError = error.localizedDescription
         }
     }
 }
@@ -158,8 +165,24 @@ private extension View {
         self.autocorrectionDisabled()
         #else
         self.keyboardType(.URL)
+            .textContentType(.URL)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         #endif
+    }
+}
+
+#Preview("Signed out") {
+    NavigationStack {
+        LoginView(.forPreview(signedIn: false))
+    }
+}
+
+#Preview("Asking for the address") {
+    let resolver = DependencyContainer.forPreview(signedIn: false)
+    let viewModel = LoginViewModel(resolver)
+    viewModel.askingForServer = true
+    return NavigationStack {
+        LoginView(resolver, viewModel: viewModel)
     }
 }

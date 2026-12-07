@@ -21,12 +21,16 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     /// Home Assistant ended the call (or it failed). Report it to CallKit.
     var onRemoteEnd: ((CallEndReason) -> Void)?
     var onTranscript: ((_ role: String, _ text: String) -> Void)?
+    /// Why Home Assistant placed the call and which assistant answers.
+    var onCallInfo: ((CallInfo) -> Void)?
     /// Answered and connected: Home Assistant is about to speak.
     var onConnected: (() -> Void)?
 
     private(set) var answered = false
     var muted = false
 
+    private let client: HomeAssistantClient
+    private let debugLog: DebugLogging
     private let audio = CallAudio()
     private var urlSession: URLSession?
     private var socket: URLSessionWebSocketTask?
@@ -56,10 +60,12 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     // Log lines written before the socket opened, forwarded once it does.
     private var pendingLogs: [String] = []
 
-    init(uuid: UUID, callID: String, caller: String) {
+    init(uuid: UUID, callID: String, caller: String, client: HomeAssistantClient, log: DebugLogging) {
         self.uuid = uuid
         self.callID = callID
         self.caller = caller
+        self.client = client
+        self.debugLog = log
         super.init()
         audio.onCapture = { [weak self] data in
             guard let self, self.listening || self.streamMic, !self.muted else { return }
@@ -73,13 +79,13 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         audio.onLog = { [weak self] message in
             DispatchQueue.main.async { self?.log(message) }
         }
-        log("call created (caller \(caller))")
+        self.log("call created (caller \(caller))")
     }
 
     /// Debug log: the app's log file and console, and Home Assistant (which
     /// keeps it with the call's details) once the socket is open.
     func log(_ message: String) {
-        DebugLog.shared.log("call \(callID.prefix(6))", message)
+        debugLog.log("call \(callID.prefix(6))", message)
         if socketOpen {
             send(["type": "log", "message": String(message.prefix(300))])
         } else {
@@ -98,7 +104,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         Task { @MainActor in
             defer { connecting = false }
             do {
-                let request = try await HAClient.callSocketRequest(callID: callID)
+                let request = try await client.callSocketRequest(callID: callID)
                 guard !finished else { return }
                 log("opening \(request.url?.host() ?? "?") call socket")
                 let session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
@@ -167,7 +173,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
 
     private func teardown() {
         let micBytes = listeningLock.withLock { _micBytesSent }
-        DebugLog.shared.log("call \(callID.prefix(6))", "teardown, microphone bytes sent=\(micBytes)")
+        debugLog.log("call \(callID.prefix(6))", "teardown, microphone bytes sent=\(micBytes)")
         finished = true
         listening = false
         audio.stop()
@@ -185,7 +191,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     /// The socket closed or failed.
     private func socketLost() {
         guard !finished else { return }
-        DebugLog.shared.log("call \(callID.prefix(6))", "socket lost (answered=\(answered), ready sent=\(readySent))")
+        debugLog.log("call \(callID.prefix(6))", "socket lost (answered=\(answered), ready sent=\(readySent))")
         if answered {
             end(readySent ? .remoteEnded : .failed)
         } else {
@@ -224,14 +230,14 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         guard webSocketTask === socket else { return }
         let text = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        DebugLog.shared.log("call \(callID.prefix(6))", "socket closed by server: code=\(closeCode.rawValue) \(text)")
+        debugLog.log("call \(callID.prefix(6))", "socket closed by server: code=\(closeCode.rawValue) \(text)")
         socketLost()
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard task === socket, let error else { return }
         let status = (task.response as? HTTPURLResponse)?.statusCode
-        DebugLog.shared.log("call \(callID.prefix(6))", "socket error: \(error.localizedDescription) (HTTP \(status.map(String.init) ?? "-"))")
+        debugLog.log("call \(callID.prefix(6))", "socket error: \(error.localizedDescription) (HTTP \(status.map(String.init) ?? "-"))")
         socketLost()
     }
 
@@ -252,7 +258,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
                 case .success:
                     self.receive()
                 case .failure(let error):
-                    DebugLog.shared.log("call \(self.callID.prefix(6))", "receive failed: \(error.localizedDescription)")
+                    self.debugLog.log("call \(self.callID.prefix(6))", "receive failed: \(error.localizedDescription)")
                     self.socketLost()
                 }
             }
@@ -321,6 +327,10 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
         case "transcript":
             log("transcript \(msg["role"] as? String ?? ""): \(msg["text"] as? String ?? "")")
             onTranscript?(msg["role"] as? String ?? "", msg["text"] as? String ?? "")
+        case "call_info":
+            guard let info = CallInfo(message: msg) else { return }
+            log("call info: \(info.trigger), assistant \(info.assistant?.name ?? "unknown")")
+            onCallInfo?(info)
         case "hangup":
             log("Home Assistant hung up: \(msg["reason"] as? String ?? "")")
             listening = false
@@ -337,7 +347,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     private func playURL(_ path: String, id: Int) {
         Task { @MainActor in
             do {
-                let (url, token) = try await HAClient.resolve(path)
+                let (url, token) = try await client.resolve(path)
                 var req = URLRequest(url: url)
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 let (tmp, _) = try await URLSession.shared.download(for: req)

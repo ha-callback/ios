@@ -1,0 +1,199 @@
+import Foundation
+
+// In-memory stand-ins for the app's services, for SwiftUI previews (see
+// DependencyContainer.forPreview) and unit tests.
+
+extension HASession {
+    static let preview = HASession(
+        baseURL: URL(string: "http://homeassistant.local:8123")!,
+        clientID: "http://homeassistant.local:8123/",
+        accessToken: "preview-access-token",
+        refreshToken: "preview-refresh-token",
+        expiresAt: .distantFuture
+    )
+}
+
+final class InMemoryDebugLog: DebugLogging, @unchecked Sendable {
+    static let sampleLines = [
+        "2026-12-07 09:41:00.000 [app] registration: Ready to receive calls",
+        "2026-12-07 09:41:05.120 [callkit] VoIP push: call 3fa1c2 from Home Assistant, ring 30 s, active calls=0",
+        "2026-12-07 09:41:07.480 [call 3fa1c2] answered (socket open=true)",
+        "2026-12-07 09:41:12.900 [call 3fa1c2] Home Assistant hung up: done",
+    ]
+
+    private let lock = NSLock()
+    private var lines: [String]
+
+    init(lines: [String] = []) {
+        self.lines = lines
+    }
+
+    func log(_ category: String, _ message: String) {
+        lock.withLock { lines.append("[\(category)] \(message)") }
+    }
+
+    var entries: [String] { lock.withLock { lines } }
+
+    func clear() {
+        lock.withLock { lines = [] }
+    }
+
+    func export(header: [String: String]) -> String {
+        (header.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" } + [""] + entries)
+            .joined(separator: "\n")
+    }
+}
+
+actor InMemorySessionStore: SessionStore {
+    private var session: HASession?
+
+    init(session: HASession? = nil) {
+        self.session = session
+    }
+
+    var current: HASession? { session }
+
+    func set(_ new: HASession?) {
+        session = new
+    }
+
+    func validSession() throws -> HASession {
+        guard let session else { throw AuthError.signedOut }
+        return session
+    }
+}
+
+/// Signs in to every server, with `session` (or one for that server).
+struct StubLoginService: LoginService {
+    var session: HASession?
+
+    func checkServer(baseURL: URL) async throws {}
+
+    func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession {
+        session ?? Self.session(for: baseURL)
+    }
+
+    func refresh(_ s: HASession) async throws -> HASession { s }
+
+    func pair(baseURL: URL, code: String) async throws -> HASession {
+        session ?? Self.session(for: baseURL)
+    }
+
+    func revoke(_ s: HASession) async {}
+
+    private static func session(for baseURL: URL) -> HASession {
+        var session = HASession.preview
+        session.baseURL = baseURL
+        session.clientID = LoginAPI.clientID(for: baseURL)
+        return session
+    }
+}
+
+/// Accepts every request; calls can't connect (there's no server).
+struct StubHomeAssistantClient: HomeAssistantClient {
+    var registrationFails = false
+
+    func register(voipToken: String?) async throws -> DeviceRegistration {
+        if registrationFails { throw URLError(.notConnectedToInternet) }
+        return DeviceRegistration(entityID: "assist_satellite.preview_iphone")
+    }
+
+    func unregister() async {}
+
+    func startCall() async throws -> String { "preview-call" }
+
+    func decline(callID: String, reason: String) async {}
+
+    func callSocketRequest(callID: String) async throws -> URLRequest {
+        throw URLError(.cannotConnectToHost)
+    }
+
+    func resolve(_ path: String) async throws -> (URL, String) {
+        throw URLError(.cannotConnectToHost)
+    }
+}
+
+final class InMemoryDeviceSettings: DeviceSettings, @unchecked Sendable {
+    var deviceName: String
+
+    init(deviceName: String) {
+        self.deviceName = deviceName
+    }
+}
+
+struct FixedMicrophonePermission: MicrophonePermission {
+    var isGranted: Bool
+
+    func request() async -> Bool { isGranted }
+}
+
+final class StubPushTokenProvider: PushTokenProvider {
+    var token: String? {
+        didSet { onTokenChange?(token) }
+    }
+    var onTokenChange: ((String?) -> Void)?
+
+    init(token: String?) {
+        self.token = token
+    }
+}
+
+final class InMemoryCallHistoryStore: CallHistoryStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var records: [CallRecord]
+
+    init(records: [CallRecord] = []) {
+        self.records = records
+    }
+
+    func load() -> [CallRecord] { lock.withLock { records } }
+
+    func save(_ records: [CallRecord]) {
+        lock.withLock { self.records = records }
+    }
+}
+
+extension CallRecord {
+    static let previewHistory: [CallRecord] = {
+        let now = Date()
+        func record(
+            _ minutesAgo: Double, seconds: Double, caller: String, trigger: String, _ lines: [(String, String)]
+        ) -> CallRecord {
+            let start = now.addingTimeInterval(-minutesAgo * 60)
+            return CallRecord(
+                id: UUID(), caller: caller, startedAt: start, endedAt: start.addingTimeInterval(seconds),
+                lines: lines.map { Line(role: $0.0, text: $0.1) },
+                info: CallInfo(trigger: trigger, assistant: .preview)
+            )
+        }
+        return [
+            record(12, seconds: 41, caller: "Home Assistant", trigger: "callback.ask_question", [
+                ("assistant", "Nobody is home and the air conditioning is on. Should I turn it off?"),
+                ("user", "Yes please."),
+                ("assistant", "Turned off the air conditioning."),
+            ]),
+            record(60 * 5, seconds: 18, caller: "Home Assistant", trigger: "app", [
+                ("user", "How many lights are on?"),
+                ("assistant", "There are 3 lights on: kitchen, hallway and porch."),
+            ]),
+            record(60 * 26, seconds: 9, caller: "Front door", trigger: "callback.start_conversation", [
+                ("assistant", "Someone is at the front door. Do you want me to unlock it?"),
+                ("user", "No, leave it locked."),
+                ("assistant", "OK, the front door stays locked."),
+            ]),
+        ]
+    }()
+}
+
+extension CallInfo.Assistant {
+    static let preview = CallInfo.Assistant(
+        name: "Home Assistant Cloud", language: "en",
+        conversationAgent: "OpenAI Conversation", speechToText: "Home Assistant Cloud",
+        textToSpeech: "Home Assistant Cloud"
+    )
+}
+
+/// Never reports a reconnect.
+final class StubNetworkMonitor: NetworkMonitor {
+    var onReconnect: (() -> Void)?
+}

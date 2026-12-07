@@ -17,8 +17,6 @@ private extension CallEndReason {
 
 /// Bridges VoIP pushes, CallKit and call sessions.
 final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
-    static let shared = CallManager()
-
     struct Line: Identifiable {
         let id = UUID()
         let role: String
@@ -27,15 +25,20 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 
     @Published private(set) var activeCaller: String?
     @Published private(set) var transcript: [Line] = []
+    @Published private(set) var callInfo: CallInfo?
     /// Why "Talk to Home Assistant" couldn't start a call, for an alert.
     @Published var callError: String?
 
+    private let client: HomeAssistantClient
+    private let log: DebugLogging
     private let provider: CXProvider
     private let controller = CXCallController()
     private var sessions: [UUID: CallSession] = [:]
     private var ringTimers: [UUID: Timer] = [:]
 
-    private override init() {
+    init(client: HomeAssistantClient, log: DebugLogging) {
+        self.client = client
+        self.log = log
         let config = CXProviderConfiguration()
         config.supportsVideo = false
         config.maximumCallGroups = 1
@@ -55,7 +58,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         let callID = payload["call_id"] as? String ?? ""
         let caller = payload["caller"] as? String ?? "Home Assistant"
         let ringTimeout = (payload["ring_timeout"] as? NSNumber)?.doubleValue ?? 30
-        DebugLog.shared.log("callkit", "VoIP push: call \(callID.prefix(6)) from \(caller), ring \(Int(ringTimeout)) s, " +
+        log.log("callkit", "VoIP push: call \(callID.prefix(6)) from \(caller), ring \(Int(ringTimeout)) s, " +
             "active calls=\(sessions.count)")
 
         let uuid = UUID()
@@ -72,7 +75,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
             defer { completion() }
             guard let self else { return }
-            DebugLog.shared.log("callkit", "reported incoming call \(callID.prefix(6)): " +
+            log.log("callkit", "reported incoming call \(callID.prefix(6)): " +
                 (error.map { "error \($0.localizedDescription)" } ?? "ok") + (busy ? ", busy" : ""))
             if error != nil || busy || callID.isEmpty {
                 // Reported (as iOS requires) but we can't take it.
@@ -80,7 +83,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
                     self.provider.reportCall(with: uuid, endedAt: Date(), reason: .failed)
                 }
                 if !callID.isEmpty {
-                    Task { await HAClient.decline(callID: callID, reason: busy ? "busy" : "declined") }
+                    Task { [client = self.client] in await client.decline(callID: callID, reason: busy ? "busy" : "declined") }
                 }
                 return
             }
@@ -96,13 +99,16 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     }
 
     private func makeSession(uuid: UUID, callID: String, caller: String) -> CallSession {
-        let session = CallSession(uuid: uuid, callID: callID, caller: caller)
+        let session = CallSession(uuid: uuid, callID: callID, caller: caller, client: client, log: log)
         session.onRemoteEnd = { [weak self] reason in
             self?.provider.reportCall(with: uuid, endedAt: Date(), reason: reason.callKit)
             self?.cleanUp(uuid)
         }
         session.onTranscript = { [weak self] role, text in
             self?.transcript.append(Line(role: role, text: text))
+        }
+        session.onCallInfo = { [weak self] info in
+            self?.callInfo = info
         }
         return session
     }
@@ -114,11 +120,11 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     /// mute and Bluetooth all work as for a phone call.
     func startCallToHomeAssistant() {
         guard sessions.isEmpty else { return }
-        DebugLog.shared.log("callkit", "Talk to Home Assistant: starting outgoing call")
+        log.log("callkit", "Talk to Home Assistant: starting outgoing call")
         Task { @MainActor in
             let uuid = UUID()
             do {
-                let callID = try await HAClient.startCall()
+                let callID = try await client.startCall()
                 let session = makeSession(uuid: uuid, callID: callID, caller: "Home Assistant")
                 session.onConnected = { [weak self] in
                     self?.provider.reportOutgoingCall(with: uuid, connectedAt: Date())
@@ -128,7 +134,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
                 let action = CXStartCallAction(call: uuid, handle: handle)
                 try await controller.request(CXTransaction(action: action))
             } catch {
-                DebugLog.shared.log("callkit", "outgoing call failed: \(error.localizedDescription)")
+                log.log("callkit", "outgoing call failed: \(error.localizedDescription)")
                 sessions[uuid]?.hangUp()
                 cleanUp(uuid)
                 callError = "Couldn't call Home Assistant: \(error.localizedDescription)"
@@ -141,7 +147,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         session.log("not answered in time (missed)")
         provider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
         session.decline(reason: "missed")
-        Task { await HAClient.decline(callID: session.callID, reason: "missed") }
+        Task { await client.decline(callID: session.callID, reason: "missed") }
         cleanUp(uuid)
     }
 
@@ -161,23 +167,24 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     // MARK: CXProviderDelegate
 
     func providerDidBegin(_ provider: CXProvider) {
-        DebugLog.shared.log("callkit", "provider ready")
+        log.log("callkit", "provider ready")
     }
 
     func providerDidReset(_ provider: CXProvider) {
-        DebugLog.shared.log("callkit", "provider reset: ending \(sessions.count) call(s)")
+        log.log("callkit", "provider reset: ending \(sessions.count) call(s)")
         for session in sessions.values { session.hangUp() }
         for uuid in Array(sessions.keys) { cleanUp(uuid) }
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         guard let session = sessions[action.callUUID] else {
-            DebugLog.shared.log("callkit", "answer for unknown call; failing")
+            log.log("callkit", "answer for unknown call; failing")
             return action.fail()
         }
         session.log("CallKit answer action")
         ringTimers.removeValue(forKey: action.callUUID)?.invalidate()
         transcript = []
+        callInfo = nil
         activeCaller = session.caller
         session.answer()
         action.fulfill()
@@ -185,11 +192,12 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
         guard let session = sessions[action.callUUID] else {
-            DebugLog.shared.log("callkit", "start for unknown call; failing")
+            log.log("callkit", "start for unknown call; failing")
             return action.fail()
         }
         session.log("CallKit start (outgoing) action")
         transcript = []
+        callInfo = nil
         activeCaller = session.caller
         let update = CXCallUpdate()
         update.remoteHandle = action.handle
@@ -210,7 +218,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
             } else {
                 // Over the socket if connected, and over HTTP in case it isn't.
                 session.decline()
-                Task { await HAClient.decline(callID: session.callID, reason: "declined") }
+                Task { await client.decline(callID: session.callID, reason: "declined") }
             }
         }
         cleanUp(action.callUUID)
@@ -229,19 +237,30 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         let session = sessions.values.first { $0.answered }
-        DebugLog.shared.log("callkit", "audio session activated (call \(session.map { String($0.callID.prefix(6)) } ?? "none")); " +
+        log.log("callkit", "audio session activated (call \(session.map { String($0.callID.prefix(6)) } ?? "none")); " +
             CallAudio.routeDescription())
         session?.audioDidActivate()
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-        DebugLog.shared.log("callkit", "audio session deactivated")
+        log.log("callkit", "audio session deactivated")
         for session in sessions.values { session.audioDidDeactivate() }
     }
 
     func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
-        DebugLog.shared.log("callkit", "timed out performing \(type(of: action))")
+        log.log("callkit", "timed out performing \(type(of: action))")
         action.fulfill()
+    }
+}
+#endif
+
+#if !os(macOS)
+extension CallManager {
+    /// Show a call in SwiftUI previews, without CallKit or Home Assistant.
+    func showForPreview(caller: String?, transcript: [Line] = [], info: CallInfo? = nil) {
+        activeCaller = caller
+        self.transcript = transcript
+        callInfo = info
     }
 }
 #endif

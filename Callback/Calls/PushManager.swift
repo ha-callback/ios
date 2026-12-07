@@ -10,13 +10,28 @@ import PushKit
 /// iPhone, iPad and Vision Pro use PushKit VoIP pushes, which ring through
 /// CallKit. Native macOS has neither, so the Mac uses a normal (time-sensitive)
 /// APNs notification with Answer / Decline buttons instead.
-final class PushManager: NSObject {
-    static let shared = PushManager()
-
+final class PushManager: NSObject, PushTokenProvider {
     private(set) var token: String? {
         didSet { onTokenChange?(token) }
     }
     var onTokenChange: ((String?) -> Void)?
+
+    private let log: DebugLogging
+    #if !os(macOS)
+    /// Every VoIP push is handed to CallKit through this.
+    private let calls: CallManager
+
+    init(calls: CallManager, log: DebugLogging) {
+        self.calls = calls
+        self.log = log
+        super.init()
+    }
+    #else
+    init(log: DebugLogging) {
+        self.log = log
+        super.init()
+    }
+    #endif
 
     /// Platform reported to Home Assistant.
     static var platform: String {
@@ -49,11 +64,11 @@ final class PushManager: NSObject {
 
     func didRegister(deviceToken: Data) {
         token = Self.hex(deviceToken)
-        DebugLog.shared.log("push", "device token received (\(deviceToken.count) bytes)")
+        log.log("push", "device token received (\(deviceToken.count) bytes)")
     }
 
     func didFailToRegister(_ error: Error) {
-        DebugLog.shared.log("push", "remote notification registration failed: \(error.localizedDescription)")
+        log.log("push", "remote notification registration failed: \(error.localizedDescription)")
     }
     #else
     private let registry = PKPushRegistry(queue: .main)
@@ -69,19 +84,19 @@ final class PushManager: NSObject {
 extension PushManager: PKPushRegistryDelegate {
     func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
         token = Self.hex(credentials.token)
-        DebugLog.shared.log("push", "VoIP token received (\(credentials.token.count) bytes, sandbox=\(APSEnvironment.isSandbox))")
+        log.log("push", "VoIP token received (\(credentials.token.count) bytes, sandbox=\(APSEnvironment.isSandbox))")
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
         token = nil
-        DebugLog.shared.log("push", "VoIP token invalidated")
+        log.log("push", "VoIP token invalidated")
     }
 
     /// iOS requires every VoIP push to be reported to CallKit before
     /// `completion`, or it stops delivering them.
     func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
                       for type: PKPushType, completion: @escaping () -> Void) {
-        CallManager.shared.reportIncomingCall(payload: payload.dictionaryPayload, completion: completion)
+        calls.reportIncomingCall(payload: payload.dictionaryPayload, completion: completion)
     }
 }
 #endif

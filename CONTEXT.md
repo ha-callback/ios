@@ -93,14 +93,42 @@ checklist are in `README.md`. The bundle id is still the placeholder
 `com.example.hacallback`.
 
 ```
-Callback/App/       CallbackApp, AppState, DebugLog (in-app log, also sent to HA)
-Callback/Auth/      HAClient, LoginAPI (OAuth + QR pairing), RelayClient,
-                    TokenStore, Keychain, HTTP
-Callback/Calls/     PushManager (PushKit VoIP / macOS alert pushes),
+Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
+                    DebugLog (in-app log, also sent to HA), Services (protocols)
+Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth + QR pairing),
+                    RelayClient, TokenStore, Keychain, HTTP
+                    Registration asks HA (GET /api/callback/devices) for
+                    `relay_url`; HA only sends it when it has no APNs key of
+                    its own. A relay that fails doesn't stop registration:
+                    the device is added without push and Profile says so.
+                    AppState.registrationFailed (error, 404, or relay down) shows
+                    "Retry" in Profile's Home Assistant card; NetworkMonitor (NWPathMonitor)
+                    retries registration when the network comes back.
+Callback/DependencyInjection/
+                    DependencyContainer+App (forApp), +Previews (forPreview),
+                    InMemoryServices (fakes for previews and tests)
+Callback/Calls/     CallHistory (records each call the user spoke on, with HA's call_info:
+                    trigger + assistant; cleared on sign-out; AES-GCM encrypted file,
+                    key in the keychain), PushManager (PushKit VoIP / macOS alert pushes),
                     CallManager (CallKit), MacCallManager (macOS call window),
                     CallSession (the WebSocket protocol), CallAudio (engine)
-Callback/UI/        HomeView, LoginView, QRScannerSheet, MacCallView, DebugLogView
+Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
+                    LoginView + LoginViewModel (scan QR / log in with HA),
+                    HomeView ("Call home"), SessionsView (call history),
+                    ProfileView ("This device" card with name +
+                    satellite entity ID from registration, then server/status card, sign out; trailing menu → DebugView with
+                    view/share debug log, room for more debug tools), QRScannerSheet,
+                    MacCallView, DebugLogView
 ```
+
+Dependency injection follows apple-nope, with
+[SwiftDependencyInjection](https://github.com/squeaky-nose/SwiftDependencyInjection):
+services are protocols registered in `DependencyContainer.forApp()`; views
+take the container (`HomeView(resolver)`) and resolve what they use; objects
+take dependencies in `init` plus a convenience `init(_ resolver:)`. Previews
+use `.forPreview()`, which swaps in the in-memory services. `AppState` and
+`CallManager` are container singletons. `DebugLog.shared` remains only for
+`CallAudio`.
 
 ## Audio (CallAudio.swift): lessons learned the hard way
 

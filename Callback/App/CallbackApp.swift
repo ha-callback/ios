@@ -1,3 +1,4 @@
+import SwiftDependencyInjection
 import SwiftUI
 
 #if os(macOS)
@@ -5,31 +6,46 @@ import AppKit
 import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The app's dependencies, for its whole lifetime.
+    let resolver = DependencyContainer.forCurrentProcess()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !DependencyContainer.isRunningForPreviews else { return }
+        let calls: CallManager = resolver.resolveRequired()
+        // Record every call from launch, including ones answered while the
+        // app has no window.
+        _ = resolver.resolveRequired(CallHistory.self)
         // Must be set before the app finishes launching for a notification
         // action (Answer) that launched the app to be delivered.
-        UNUserNotificationCenter.current().delegate = CallManager.shared
-        CallManager.shared.registerCategories()
-        PushManager.shared.start()
+        UNUserNotificationCenter.current().delegate = calls
+        calls.registerCategories()
+        resolver.resolveRequired(PushManager.self).start()
     }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        PushManager.shared.didRegister(deviceToken: deviceToken)
+        resolver.resolveRequired(PushManager.self).didRegister(deviceToken: deviceToken)
     }
 
     func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        PushManager.shared.didFailToRegister(error)
+        resolver.resolveRequired(PushManager.self).didFailToRegister(error)
     }
 }
 #else
 import UIKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// The app's dependencies, for its whole lifetime.
+    let resolver = DependencyContainer.forCurrentProcess()
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        // Both must exist before a VoIP push is delivered to a relaunched app.
-        _ = CallManager.shared
-        PushManager.shared.start()
+        guard !DependencyContainer.isRunningForPreviews else { return true }
+        // Record every call from launch, including ones answered from the
+        // lock screen while the app has no window.
+        _ = resolver.resolveRequired(CallHistory.self)
+        // Both must exist before a VoIP push is delivered to a relaunched app
+        // (the push manager hands every VoIP push to the call manager).
+        resolver.resolveRequired(PushManager.self).start()
         return true
     }
 }
@@ -42,37 +58,25 @@ struct CallbackApp: App {
     #else
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     #endif
-    @StateObject private var state = AppState()
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
-        mainWindow
-        #if os(macOS)
-        // Native Mac call window (macOS has no CallKit call screen).
-        Window("Call", id: CallWindowID.value) {
-            MacCallView()
-                .environmentObject(CallManager.shared)
-        }
-        .windowResizability(.contentSize)
-        .defaultPosition(.topTrailing)
-        #endif
-    }
-
-    private var mainWindow: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(state)
-                .environmentObject(CallManager.shared)
+            RootView(delegate.resolver)
                 #if os(macOS)
                 .frame(minWidth: 420, minHeight: 520)
                 #endif
         }
-        .onChange(of: scenePhase) { _, phase in
-            // Keep the push token and device name fresh in Home Assistant.
-            if phase == .active { Task { await state.register() } }
-        }
         #if os(macOS)
         .defaultSize(width: 460, height: 640)
+        #endif
+
+        #if os(macOS)
+        // Native Mac call window (macOS has no CallKit call screen).
+        Window("Call", id: CallWindowID.value) {
+            MacCallView(delegate.resolver)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.topTrailing)
         #endif
     }
 }

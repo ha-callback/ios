@@ -9,7 +9,9 @@ import UniformTypeIdentifiers
 /// "Callback": visible in Xcode and Console.app) and to a small file, so lines
 /// written while the app ran in the background (woken by a call) are kept.
 /// Never log tokens or passwords here: users share this file.
-final class DebugLog: @unchecked Sendable {
+final class DebugLog: DebugLogging, @unchecked Sendable {
+    /// The app's log. Resolve `DebugLogging` from the container instead where
+    /// you can; the audio engine still logs here directly.
     static let shared = DebugLog()
 
     private let lock = NSLock()
@@ -35,7 +37,6 @@ final class DebugLog: @unchecked Sendable {
         }
     }
 
-    /// Add a line, e.g. `DebugLog.shared.log("call", "socket open")`.
     func log(_ category: String, _ message: String) {
         let line = "\(Self.timestamp.string(from: Date())) [\(category)] \(message)"
         logger.log("[\(category, privacy: .public)] \(message, privacy: .public)")
@@ -66,7 +67,6 @@ final class DebugLog: @unchecked Sendable {
         save()
     }
 
-    /// The log with a header describing the app and device (no secrets).
     func export(header: [String: String]) -> String {
         let info = Bundle.main.infoDictionary
         var head = [
@@ -81,12 +81,13 @@ final class DebugLog: @unchecked Sendable {
 
 /// Shares the log as a text file; the text is built when the user shares.
 struct DebugLogFile: Transferable {
+    let log: DebugLogging
     let header: [String: String]
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .plainText) { file in
             let url = FileManager.default.temporaryDirectory.appending(path: "Callback debug log.txt")
-            try DebugLog.shared.export(header: file.header).write(to: url, atomically: true, encoding: .utf8)
+            try file.log.export(header: file.header).write(to: url, atomically: true, encoding: .utf8)
             return SentTransferredFile(url)
         }
     }
