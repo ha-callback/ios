@@ -144,7 +144,7 @@ enum LoginAPI {
     static func pair(baseURL: URL, code: String) async throws -> HASession {
         let client = clientID(for: baseURL)
         let result = try await HTTP.send(
-            baseURL.appending(path: "api/assist_call/pair"),
+            baseURL.appending(path: "api/callback/pair"),
             json: ["code": code, "client_id": client]
         )
         return try session(from: result, baseURL: baseURL, clientID: client, refreshToken: nil)

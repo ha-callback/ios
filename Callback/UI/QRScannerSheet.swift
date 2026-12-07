@@ -53,7 +53,7 @@ struct QRScannerSheet: View {
                              allItems: [RecognizedItem]) {
                 for item in items {
                     if case let .barcode(code) = item, let text = code.payloadStringValue,
-                       text.hasPrefix("assistcall://"), !done {
+                       text.hasPrefix("hacallback://"), !done {
                         done = true
                         scanner.stopScanning()
                         onCode(text)

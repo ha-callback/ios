@@ -18,6 +18,6 @@ jobs:
       - run: brew install xcodegen && xcodegen
       - name: Build (unsigned)
         run: >
-          xcodebuild build -project AssistCall.xcodeproj -scheme AssistCall
+          xcodebuild build -project Callback.xcodeproj -scheme Callback
           -destination "${{ matrix.destination }}"
           CODE_SIGNING_ALLOWED=NO

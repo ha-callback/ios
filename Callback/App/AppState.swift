@@ -25,13 +25,13 @@ final class AppState: ObservableObject {
         await register()
     }
 
-    /// Handle assistcall://pair?url=...&code=... (QR code or deep link).
+    /// Handle hacallback://pair?url=...&code=... (QR code or deep link).
     func pair(using link: String) async throws {
-        guard let comps = URLComponents(string: link), comps.scheme == "assistcall", comps.host == "pair",
+        guard let comps = URLComponents(string: link), comps.scheme == "hacallback", comps.host == "pair",
               let urlText = comps.queryItems?.first(where: { $0.name == "url" })?.value,
               let code = comps.queryItems?.first(where: { $0.name == "code" })?.value,
               let url = LoginAPI.normalize(urlText)
-        else { throw HTTPError(status: 0, message: "That is not an Assist Call pairing code") }
+        else { throw HTTPError(status: 0, message: "That is not a Callback pairing code") }
         await signedIn(try await LoginAPI.pair(baseURL: url, code: code))
     }
 
@@ -47,7 +47,7 @@ final class AppState: ObservableObject {
         } catch AuthError.signedOut {
             session = nil
         } catch let error as HTTPError where error.status == 404 {
-            registration = "Install the Assist Call integration in Home Assistant"
+            registration = "Install the Callback integration in Home Assistant"
         } catch {
             registration = "Registration failed: \(error.localizedDescription)"
         }

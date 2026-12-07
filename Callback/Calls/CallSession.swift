@@ -7,7 +7,7 @@ enum CallEndReason {
 }
 
 /// One call: the WebSocket to Home Assistant plus the audio engine.
-/// See custom_components/assist_call/call.py for the protocol.
+/// See custom_components/callback/call.py for the protocol.
 /// All methods except the capture callback run on the main queue.
 ///
 /// The socket is opened as soon as the phone rings, so Home Assistant can

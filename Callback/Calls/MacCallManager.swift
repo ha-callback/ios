@@ -27,7 +27,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     /// Opens the call window; set by a SwiftUI view that has `openWindow`.
     var openCallWindow: (() -> Void)?
 
-    private static let category = "ASSIST_CALL"
+    private static let category = "HA_CALLBACK"
     private static let answerAction = "ANSWER"
     private static let declineAction = "DECLINE"
 

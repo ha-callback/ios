@@ -5,7 +5,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Calls to the Assist Call integration's HTTP API.
+/// Calls to the Callback integration's HTTP API.
 enum HAClient {
     /// Stable id for this install, used as the Home Assistant device id.
     static var deviceID: String {
@@ -47,14 +47,14 @@ enum HAClient {
             }
         }
         _ = try await HTTP.send(
-            s.baseURL.appending(path: "api/assist_call/devices"), json: body, bearer: s.accessToken
+            s.baseURL.appending(path: "api/callback/devices"), json: body, bearer: s.accessToken
         )
     }
 
     static func unregister() async {
         guard let s = try? await TokenStore.shared.validSession() else { return }
         _ = try? await HTTP.send(
-            s.baseURL.appending(path: "api/assist_call/devices/\(deviceID)"),
+            s.baseURL.appending(path: "api/callback/devices/\(deviceID)"),
             method: "DELETE", bearer: s.accessToken
         )
     }
@@ -62,7 +62,7 @@ enum HAClient {
     static func decline(callID: String, reason: String) async {
         guard let s = try? await TokenStore.shared.validSession() else { return }
         var comps = URLComponents(
-            url: s.baseURL.appending(path: "api/assist_call/calls/\(callID)/decline"),
+            url: s.baseURL.appending(path: "api/callback/calls/\(callID)/decline"),
             resolvingAgainstBaseURL: false
         )!
         comps.queryItems = [URLQueryItem(name: "reason", value: reason)]
@@ -72,7 +72,7 @@ enum HAClient {
     static func callSocketRequest(callID: String) async throws -> URLRequest {
         let s = try await TokenStore.shared.validSession()
         var comps = URLComponents(
-            url: s.baseURL.appending(path: "api/assist_call/calls/\(callID)/ws"),
+            url: s.baseURL.appending(path: "api/callback/calls/\(callID)/ws"),
             resolvingAgainstBaseURL: false
         )!
         comps.scheme = comps.scheme == "https" ? "wss" : "ws"

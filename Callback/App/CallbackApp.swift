@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 #endif
 
 @main
-struct AssistCallApp: App {
+struct CallbackApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     #else

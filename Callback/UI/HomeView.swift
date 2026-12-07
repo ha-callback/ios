@@ -46,6 +46,6 @@ struct HomeView: View {
                 Text("Use the \"Test call\" button on this phone's device page in Home Assistant to try it.")
             }
         }
-        .navigationTitle("Assist Call")
+        .navigationTitle("Callback")
     }
 }

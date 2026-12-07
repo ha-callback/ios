@@ -2,7 +2,7 @@
 #
 # One multiplatform SwiftUI target: iPhone, iPad, Mac (native, not Catalyst)
 # and Apple Vision Pro. Same bundle ID everywhere (universal purchase).
-name: AssistCall
+name: Callback
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
@@ -17,15 +17,15 @@ settings:
     # Set your Apple Developer Team ID here (or pick it in Xcode > Signing).
     DEVELOPMENT_TEAM: ""
 targets:
-  AssistCall:
+  Callback:
     type: application
     platform: auto
     supportedDestinations: [iOS, macOS, visionOS]
-    sources: [AssistCall]
+    sources: [Callback]
     settings:
       base:
         # Must match the bundle ID registered with APNs / the relay.
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.assistcall
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.hacallback
         # 1 = iPhone, 2 = iPad, 7 = Apple Vision Pro (native).
         TARGETED_DEVICE_FAMILY: "1,2,7"
         SUPPORTS_MACCATALYST: NO
@@ -33,16 +33,16 @@ targets:
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: YES
-        CODE_SIGN_ENTITLEMENTS: AssistCall/AssistCall.entitlements
-        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": AssistCall/AssistCall-macOS.entitlements
+        CODE_SIGN_ENTITLEMENTS: Callback/Callback.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Callback/Callback-macOS.entitlements
     info:
-      path: AssistCall/Info.plist
+      path: Callback/Info.plist
       properties:
-        CFBundleDisplayName: Assist Call
+        CFBundleDisplayName: Callback
         LSApplicationCategoryType: public.app-category.utilities
-        # Your deployed push relay (assist-call-relay). Empty = Home Assistant
+        # Your deployed push relay (ha-callback-relay). Empty = Home Assistant
         # pushes directly with its own APNs key ("own build" mode).
-        AssistCallRelayURL: "https://relay.example.com"
+        CallbackRelayURL: "https://relay.example.com"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations~iphone: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
@@ -59,5 +59,5 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         CFBundleURLTypes:
-          - CFBundleURLName: assistcall
-            CFBundleURLSchemes: [assistcall]
+          - CFBundleURLName: hacallback
+            CFBundleURLSchemes: [hacallback]

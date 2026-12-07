@@ -1,6 +1,6 @@
-# Assist Call for iPhone, iPad, Mac and Apple Vision Pro
+# Callback for iPhone, iPad, Mac and Apple Vision Pro
 
-The Apple app for [Assist Call](https://github.com/your-github-user/assist-call-ha):
+The Apple app for [Callback](https://github.com/your-github-user/ha-callback):
 Home Assistant calls you, speaks, and listens to your answer.
 
 One multiplatform SwiftUI target (no Mac Catalyst):
@@ -17,7 +17,7 @@ code (iPhone and iPad camera), or the pairing link from Home Assistant's
 notification (any device; **Paste pairing link** also works).
 
 Implements the integration's protocol spec (`spec/openapi.yaml` and
-`spec/asyncapi.yaml` in assist-call-ha) and the relay API (assist-call-relay).
+`spec/asyncapi.yaml` in ha-callback) and the relay API (ha-callback-relay).
 
 ## Build
 
@@ -29,11 +29,11 @@ brew install xcodegen
 xcodegen
 ```
 
-Open `AssistCall.xcodeproj` and set your team. Then check `project.yml`:
+Open `Callback.xcodeproj` and set your team. Then check `project.yml`:
 
 - `PRODUCT_BUNDLE_IDENTIFIER`: your App ID. The same ID is used on every
   platform, so one purchase covers iPhone, iPad, Mac and Vision Pro.
-- `AssistCallRelayURL`: your deployed relay. Leave it empty for a personal
+- `CallbackRelayURL`: your deployed relay. Leave it empty for a personal
   build, and pick "My own build of the app" in the integration, which then
   pushes with your APNs key itself.
 

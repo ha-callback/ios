@@ -1,11 +1,11 @@
 import Foundation
 
 /// The push relay that holds the APNs key for the App Store build.
-/// Set `AssistCallRelayURL` in Info.plist (project.yml). Leave it empty in a
+/// Set `CallbackRelayURL` in Info.plist (project.yml). Leave it empty in a
 /// self-built app to have Home Assistant push directly with your own key.
 enum RelayClient {
     static var url: URL? {
-        guard let text = Bundle.main.object(forInfoDictionaryKey: "AssistCallRelayURL") as? String,
+        guard let text = Bundle.main.object(forInfoDictionaryKey: "CallbackRelayURL") as? String,
               !text.isEmpty else { return nil }
         return URL(string: text)
     }

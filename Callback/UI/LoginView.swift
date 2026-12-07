@@ -87,7 +87,7 @@ struct LoginView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Assist Call")
+        .navigationTitle("Callback")
         #if os(iOS)
         .sheet(isPresented: $scanning) {
             QRScannerSheet { text in
@@ -103,9 +103,9 @@ struct LoginView: View {
 
     private var pairingHelp: String {
         #if os(iOS)
-        return "In Home Assistant open the Assist Call device, press \"New pairing code\" and scan the QR code. No password needed."
+        return "In Home Assistant open the Callback device, press \"New pairing code\" and scan the QR code. No password needed."
         #else
-        return "In Home Assistant open the Assist Call device and press \"New pairing code\". Open the link in the notification that appears on this device, or copy it and paste it here."
+        return "In Home Assistant open the Callback device and press \"New pairing code\". Open the link in the notification that appears on this device, or copy it and paste it here."
         #endif
     }
 
