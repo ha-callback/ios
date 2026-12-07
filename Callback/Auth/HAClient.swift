@@ -28,7 +28,10 @@ enum HAClient {
             "device_id": deviceID,
             "name": deviceName,
             "platform": PushManager.platform,
-            "model": modelIdentifier,
+            "manufacturer": "Apple",
+            "model": deviceType,
+            "model_id": modelIdentifier,
+            "os_version": osVersion,
             "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
             "sandbox": APSEnvironment.isSandbox,
         ]
@@ -94,6 +97,32 @@ enum HAClient {
         #else
         return UIDevice.current.name
         #endif
+    }
+
+    /// Readable device type shown in Home Assistant.
+    private static var deviceType: String {
+        #if os(macOS)
+        return "Mac"
+        #elseif os(visionOS)
+        return "Apple Vision Pro"
+        #else
+        return UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #endif
+    }
+
+    /// e.g. "iOS 26.1", "iPadOS 26.1", "macOS 26.1", "visionOS 26.1".
+    private static var osVersion: String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        var number = "\(v.majorVersion).\(v.minorVersion)"
+        if v.patchVersion > 0 { number += ".\(v.patchVersion)" }
+        #if os(macOS)
+        let name = "macOS"
+        #elseif os(visionOS)
+        let name = "visionOS"
+        #else
+        let name = UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
+        #endif
+        return "\(name) \(number)"
     }
 
     /// e.g. "iPhone16,1", "iPad14,3", "RealityDevice14,1", "Mac15,6".
