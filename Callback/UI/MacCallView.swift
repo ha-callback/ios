@@ -2,76 +2,40 @@
 import SwiftDependencyInjection
 import SwiftUI
 
-/// The Mac's call window: ringing, then the conversation.
+/// The Mac's call window: the same call screen as on iPhone (InCallView),
+/// ringing included. It closes itself when the call ends.
 struct MacCallView: View {
+    private let resolver: DependencyContainer
     @ObservedObject private var calls: CallManager
     @Environment(\.dismissWindow) private var dismissWindow
 
     init(_ resolver: DependencyContainer) {
+        self.resolver = resolver
         calls = resolver.resolveRequired()
     }
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "house.fill")
-                .font(.system(size: 40))
-                .foregroundStyle(.orange)
-            Text(calls.activeCaller ?? "No call")
-                .font(.title2.bold())
-            Text(status).foregroundStyle(.secondary)
-
-            if !calls.transcript.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(calls.transcript) { line in
-                            HStack(alignment: .top) {
-                                Image(systemName: line.role == "user" ? "person.fill" : "house.fill")
-                                    .foregroundStyle(line.role == "user" ? .blue : .orange)
-                                Text(line.text)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 220)
+        InCallView(resolver)
+            .frame(width: 380, height: 640)
+            // Stays above other windows for the whole call. (SwiftUI's
+            // windowLevel needs macOS 15; the app supports 14.)
+            .background(FloatingWindow())
+            .onChange(of: calls.phase == nil) { _, ended in
+                if ended { dismissWindow(id: CallWindowID.value) }
             }
-
-            HStack(spacing: 24) {
-                if calls.phase == .ringing {
-                    roundButton("Decline", "phone.down.fill", .red) { calls.decline() }
-                    roundButton("Answer", "phone.fill", .green) { calls.answer() }
-                } else if calls.phase != nil {
-                    Toggle(isOn: $calls.muted) { Label("Mute", systemImage: "mic.slash.fill") }
-                        .toggleStyle(.button)
-                    roundButton("Hang up", "phone.down.fill", .red) { calls.endActiveCall() }
-                }
-            }
-        }
-        .padding(24)
-        .frame(width: 340)
-        .onChange(of: calls.phase == nil) { _, ended in
-            if ended { dismissWindow(id: CallWindowID.value) }
-        }
     }
+}
 
-    private var status: String {
-        switch calls.phase {
-        case .ringing: return "Incoming call"
-        case .connecting: return "Connecting…"
-        case .active: return "Connected"
-        case nil: return ""
-        }
-    }
+/// Raises the window it's in above normal windows.
+private struct FloatingWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Raiser() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 
-    private func roundButton(_ title: String, _ icon: String, _ color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+    private final class Raiser: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.level = .floating
         }
-        .buttonStyle(.borderedProminent)
-        .tint(color)
-        .controlSize(.large)
     }
 }
 
@@ -86,7 +50,9 @@ struct MacCallView: View {
     resolver.resolveRequired(CallManager.self).showForPreview(
         caller: "Home Assistant",
         phase: .active,
-        transcript: CallManager.Line.previewTranscript
+        transcript: CallManager.Line.previewTranscript,
+        connectedAt: Date().addingTimeInterval(-83),
+        activity: .listening
     )
     return MacCallView(resolver)
 }

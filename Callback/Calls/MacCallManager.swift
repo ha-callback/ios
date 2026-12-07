@@ -25,6 +25,8 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     /// Progress through what Home Assistant is reading out.
     @Published private(set) var speech: SpeechProgress?
     @Published private(set) var callInfo: CallInfo?
+    /// When the call connected; nil while ringing or connecting.
+    @Published private(set) var connectedAt: Date?
     @Published var muted = false {
         didSet { session?.muted = muted }
     }
@@ -107,33 +109,10 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
             return
         }
 
-        let session = CallSession(uuid: UUID(), callID: callID, caller: caller, client: client, log: log)
-        session.onRemoteEnd = { [weak self] _ in self?.finish() }
-        session.onTranscript = { [weak self] role, text in
-            self?.transcript.append(Line(role: role, text: text))
-        }
-        session.onCallInfo = { [weak self] info in
-            self?.callInfo = info
-        }
-        session.onLineAudio = { [weak self] index, audio in
-            self?.lineAudio[index] = audio
-        }
-        session.onActivity = { [weak self] activity in
-            self?.activity = activity
-        }
-        session.onSpeech = { [weak self] speech in
-            self?.speech = speech
-        }
-        session.onConnected = { [weak self] in self?.phase = .active }
+        let session = makeSession(callID: callID, caller: caller)
         self.session = session
         notificationID = notification.request.identifier
-        activeCaller = caller
-        transcript = []
-        lineAudio = [:]
-        activity = .idle
-        speech = nil
-        callInfo = nil
-        muted = false
+        callStarted(caller: caller)
         phase = .ringing
         // Connect while ringing so Home Assistant can stop the ringing if
         // another device answers first.
@@ -151,32 +130,9 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         Task { @MainActor in
             do {
                 let callID = try await client.startCall()
-                let session = CallSession(uuid: UUID(), callID: callID, caller: "Home Assistant", client: client, log: log)
-                session.onRemoteEnd = { [weak self] _ in self?.finish() }
-                session.onTranscript = { [weak self] role, text in
-                    self?.transcript.append(Line(role: role, text: text))
-                }
-                session.onCallInfo = { [weak self] info in
-                    self?.callInfo = info
-                }
-                session.onLineAudio = { [weak self] index, audio in
-                    self?.lineAudio[index] = audio
-                }
-                session.onActivity = { [weak self] activity in
-                    self?.activity = activity
-                }
-                session.onSpeech = { [weak self] speech in
-                    self?.speech = speech
-                }
-                session.onConnected = { [weak self] in self?.phase = .active }
+                let session = makeSession(callID: callID, caller: "Home Assistant")
                 self.session = session
-                activeCaller = "Home Assistant"
-                transcript = []
-                lineAudio = [:]
-                activity = .idle
-                speech = nil
-                callInfo = nil
-                muted = false
+                callStarted(caller: "Home Assistant")
                 phase = .connecting
                 session.answer()
                 session.audioDidActivate()
@@ -186,6 +142,50 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
             }
         }
     }
+
+    private func makeSession(callID: String, caller: String) -> CallSession {
+        let session = CallSession(uuid: UUID(), callID: callID, caller: caller, client: client, log: log)
+        session.onRemoteEnd = { [weak self] _ in self?.finish() }
+        session.onTranscript = { [weak self] role, text in
+            self?.transcript.append(Line(role: role, text: text))
+        }
+        session.onCallInfo = { [weak self] info in
+            self?.callInfo = info
+        }
+        session.onLineAudio = { [weak self] index, audio in
+            self?.lineAudio[index] = audio
+        }
+        session.onActivity = { [weak self] activity in
+            self?.activity = activity
+        }
+        session.onSpeech = { [weak self] speech in
+            self?.speech = speech
+        }
+        session.onConnected = { [weak self] in
+            self?.phase = .active
+            self?.connectedAt = Date()
+        }
+        return session
+    }
+
+    /// Reset what the call window shows, for a new call.
+    private func callStarted(caller: String) {
+        activeCaller = caller
+        transcript = []
+        lineAudio = [:]
+        activity = .idle
+        speech = nil
+        callInfo = nil
+        connectedAt = nil
+        muted = false
+    }
+
+    // The call screen's controls, shared with iPhone (InCallView).
+    func setMuted(_ muted: Bool) { self.muted = muted }
+    /// A Mac has no earpiece to switch from.
+    var canUseSpeaker: Bool { false }
+    var speakerOn: Bool { false }
+    func setSpeaker(_ on: Bool) {}
 
     func answer() {
         guard let session, phase == .ringing else { return }
@@ -229,6 +229,9 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         session = nil
         phase = nil
         activeCaller = nil
+        connectedAt = nil
+        activity = .idle
+        speech = nil
     }
 
     private func startRingtone() {
@@ -249,11 +252,17 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
 #if os(macOS)
 extension CallManager {
     /// Show a call in SwiftUI previews, without notifications or Home Assistant.
-    func showForPreview(caller: String?, phase: Phase? = .active, transcript: [Line] = [], info: CallInfo? = nil) {
+    func showForPreview(caller: String?, phase: Phase? = .active, transcript: [Line] = [], info: CallInfo? = nil,
+                        connectedAt: Date? = nil, muted: Bool = false, speakerOn: Bool = false,
+                        activity: CallActivity = .idle, speech: SpeechProgress? = nil) {
         activeCaller = caller
         self.phase = phase
         self.transcript = transcript
         callInfo = info
+        self.connectedAt = connectedAt
+        self.muted = muted
+        self.activity = activity
+        self.speech = speech
     }
 }
 #endif

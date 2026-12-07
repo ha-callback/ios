@@ -132,7 +132,7 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     "Save call audio" is on (default on, `saves_call_audio`), after
                     the call ends, off the main thread; deleting a call, Clear,
                     the 100-call limit and sign-out delete its audio),
-                    InCallView (iOS/visionOS: full screen cover on SignedInView; green
+                    InCallView (all platforms; on iOS/visionOS a full screen cover on SignedInView, on the Mac the call window; green
                     pulsing mic "Listening" / orange spinner "Speaking" from
                     CallManager.activity; an orange determinate bar under the line
                     being read out, from CallManager.speech (SpeechProgress: start
@@ -149,7 +149,10 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     Recents" switch (iOS/visionOS, default on) +
                     satellite entity ID from registration, then server/status card, sign out; trailing Debug button → DebugView with
                     view/share debug log, room for more debug tools), QRScannerSheet,
-                    MacCallView, DebugLogView
+                    MacCallView (the Mac's call window: InCallView at 380×640, with
+                    Answer/Decline while ringing; floats above other windows via the
+                    NSWindow level, since SwiftUI's windowLevel needs macOS 15),
+                    DebugLogView
 ```
 
 Dependency injection follows apple-nope, with
@@ -170,6 +173,12 @@ use `.forPreview()`, which swaps in the in-memory services. `AppState` and
   and replay segments that weren't heard. A watchdog per segment catches
   stalled playback (this was the "silent calls" bug).
 - Mic tap: retry every 0.25 s for up to 3 s.
+- Voice processing can give the mic several channels (9 on the Mac). Only
+  channel 0 is the processed mic, so the converter takes it with
+  `channelMap = [0]`. Mixing down (`downmix`) failed on the Mac
+  ("SetLayouts failed 'fmt?'") and Home Assistant heard nothing.
+- While listening, the debug log shows the mic's peak level every 2 s
+  ("(silent)" at 0%), so a dead mic is easy to spot.
 - Playback is items made of streamed segments: `beginStream` / `appendStream`
   / `endStream`, `played` is sent when an item finishes. `stopPlayback()`
   serves `stop_playback` (barge-in).

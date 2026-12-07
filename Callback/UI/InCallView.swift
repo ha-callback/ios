@@ -1,10 +1,11 @@
-// The call screen on iPhone, iPad and Vision Pro. The Mac uses MacCallView.
-#if !os(macOS)
+// The call screen: a full screen cover on iPhone, iPad and Vision Pro, and
+// the call window on the Mac (MacCallView), where it also rings.
 import SwiftDependencyInjection
 import SwiftUI
 
-/// Shown as a full screen cover while a call is on: who it's with, how long
-/// it's been, what's been said, and mute, speaker and hang up.
+/// While a call is on: who it's with, how long it's been, what's been said,
+/// and mute, speaker (iPhone) and hang up. On the Mac, Answer and Decline
+/// while it rings (CallKit does that on iPhone).
 struct InCallView: View {
     @ObservedObject private var calls: CallManager
 
@@ -15,7 +16,7 @@ struct InCallView: View {
     var body: some View {
         VStack(spacing: 24) {
             header
-                .padding(.top, 48)
+                .padding(.top, Self.topPadding)
             transcript
             controls
                 .padding(.bottom, 32)
@@ -28,6 +29,14 @@ struct InCallView: View {
         )
         .environment(\.colorScheme, .dark)
     }
+
+    #if os(macOS)
+    private static let topPadding: CGFloat = 24
+    private var ringing: Bool { calls.phase == .ringing }
+    #else
+    private static let topPadding: CGFloat = 48
+    private var ringing: Bool { false }
+    #endif
 
     private var header: some View {
         VStack(spacing: 8) {
@@ -62,6 +71,7 @@ struct InCallView: View {
             HStack(spacing: 8) {
                 ProgressView()
                     .tint(.orange)
+                    .controlSize(.small)
                 Text("Speaking")
                     .foregroundStyle(.orange)
             }
@@ -74,7 +84,9 @@ struct InCallView: View {
     }
 
     @ViewBuilder private var status: some View {
-        if let connectedAt = calls.connectedAt {
+        if ringing {
+            Text("Incoming call")
+        } else if let connectedAt = calls.connectedAt {
             TimelineView(.periodic(from: connectedAt, by: 1)) { context in
                 Text(Self.elapsed(from: connectedAt, to: context.date))
             }
@@ -149,7 +161,40 @@ struct InCallView: View {
         }
     }
 
-    private var controls: some View {
+    @ViewBuilder private var controls: some View {
+        if ringing {
+            HStack(spacing: 64) {
+                roundButton("Decline", icon: "phone.down.fill", colour: .red) { calls.endActiveCall() }
+                #if os(macOS)
+                roundButton("Answer", icon: "phone.fill", colour: .green) { calls.answer() }
+                #endif
+            }
+        } else {
+            callControls
+        }
+    }
+
+    /// A large round button with its name underneath.
+    private func roundButton(_ title: String, icon: String, colour: Color,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 76, height: 76)
+                    .background(colour, in: Circle())
+                Text(title)
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var callControls: some View {
         VStack(spacing: 32) {
             HStack(spacing: 40) {
                 toggleButton("Mute", icon: "mic.slash.fill", isOn: calls.muted) {
@@ -226,5 +271,12 @@ struct InCallView: View {
         speech: SpeechProgress(lineIndex: 2, startedAt: Date().addingTimeInterval(-1), seconds: 2.5, complete: true)
     )
     return InCallView(resolver)
+}
+
+#if os(macOS)
+#Preview("Ringing") {
+    let resolver = DependencyContainer.forPreview()
+    resolver.resolveRequired(CallManager.self).showForPreview(caller: "Front door", phase: .ringing)
+    return InCallView(resolver).frame(width: 380, height: 640)
 }
 #endif

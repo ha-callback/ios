@@ -144,7 +144,13 @@ final class CallAudio {
             log("no converter from microphone format \(inFormat)")
             return false
         }
-        converter.downmix = true  // voice processing may report several channels
+        if inFormat.channelCount > 1 {
+            // Voice processing can report several channels (9 on the Mac):
+            // the processed microphone is channel 0, the rest are references.
+            // Mixing them down fails ("SetLayouts failed 'fmt?'") or buries
+            // the voice, so take channel 0 alone.
+            converter.channelMap = [0]
+        }
         captureConverter = converter
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in

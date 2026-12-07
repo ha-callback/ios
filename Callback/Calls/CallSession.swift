@@ -88,7 +88,11 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     private var lineCount = 0
     private var lineWaitingForAudio: [String: Int] = [:]
     private var audioWaitingForLine: [String: RecordedAudio] = [:]
-    private var heard = Data()
+    private var heard = Data()  // microphone audio this listening window (guarded by listeningLock)
+    // Loudest sample and bytes so far in the current 2 s of listening, for
+    // the debug log (guarded by listeningLock).
+    private var levelPeak: Int16 = 0
+    private var levelBytes = 0
     /// Clips and media queued to play; speaking while above zero.
     private var playingCount = 0
     private var activity = CallActivity.idle
@@ -140,7 +144,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             }
             if first { DispatchQueue.main.async { self.log("first microphone audio sent (\(data.count) bytes)") } }
             self.socket?.send(.data(data)) { _ in }
-            if self.listening { self.listeningLock.withLock { self.heard.append(data) } }
+            if self.listening { self.heardWhileListening(data) }
         }
         audio.onLog = { [weak self] message in
             DispatchQueue.main.async { self?.log(message) }
@@ -393,7 +397,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             log("listening (tone=\(tone), microphone connected=\(audio.microphoneReady))")
             audio.microphoneNeeded()
             if tone { audio.play(tone: .listen) {} }
-            listeningLock.withLock { heard = Data() }
+            listeningLock.withLock { heard = Data(); levelPeak = 0; levelBytes = 0 }
             audioWaitingForLine["user"] = nil
             listening = true
             updateActivity()
@@ -441,6 +445,33 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             end(msg["reason"] as? String == "answered_elsewhere" ? .answeredElsewhere : .unanswered)
         default:
             log("unknown message: \(type)")
+        }
+    }
+
+    /// Keep what the microphone heard (for "Save call audio") and log its
+    /// level every 2 seconds, so a silent microphone shows in the debug log.
+    /// On the audio thread.
+    private func heardWhileListening(_ data: Data) {
+        var peak: Int16 = 0
+        data.withUnsafeBytes { raw in
+            for sample in raw.bindMemory(to: Int16.self) {
+                let level = sample == .min ? .max : abs(sample)
+                if level > peak { peak = level }
+            }
+        }
+        let report: Int16? = listeningLock.withLock {
+            heard.append(data)
+            levelPeak = max(levelPeak, peak)
+            levelBytes += data.count
+            guard levelBytes >= 64000 else { return nil }  // 2 s at 16 kHz, 16-bit
+            defer { levelPeak = 0; levelBytes = 0 }
+            return levelPeak
+        }
+        if let report {
+            let percent = Int((Double(report) / Double(Int16.max) * 100).rounded())
+            DispatchQueue.main.async {
+                self.log("microphone level while listening: peak \(percent)%" + (percent == 0 ? " (silent)" : ""))
+            }
         }
     }
 
