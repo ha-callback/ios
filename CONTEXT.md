@@ -116,7 +116,7 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     LoginView + LoginViewModel (scan QR / log in with HA),
                     HomeView ("Call home"), SessionsView (call history),
                     ProfileView ("This device" card with name +
-                    satellite entity ID from registration, then server/status card, sign out; trailing menu → DebugView with
+                    satellite entity ID from registration, then server/status card, sign out; trailing Debug button → DebugView with
                     view/share debug log, room for more debug tools), QRScannerSheet,
                     MacCallView, DebugLogView
 ```

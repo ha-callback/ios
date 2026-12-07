@@ -2,7 +2,7 @@ import SwiftDependencyInjection
 import SwiftUI
 
 /// The Profile tab: the session with Home Assistant (server, this device,
-/// signing out). Debug tools are in the trailing menu.
+/// signing out). The trailing Debug button opens the debug tools.
 struct ProfileView: View {
     private let resolver: DependencyContainer
     @ObservedObject private var state: AppState
@@ -54,12 +54,8 @@ struct ProfileView: View {
         .navigationTitle("Profile")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button { showingDebug = true } label: {
-                        Label("Debug", systemImage: "ladybug")
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
+                Button { showingDebug = true } label: {
+                    Label("Debug", systemImage: "ladybug")
                 }
             }
         }

@@ -25,7 +25,6 @@ struct HomeView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
         }
-        .navigationTitle("Home")
         .alert("Couldn't start the call", isPresented: Binding(
             get: { calls.callError != nil }, set: { if !$0 { calls.callError = nil } }
         )) {

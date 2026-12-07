@@ -31,13 +31,16 @@ struct SessionsView: View {
             if !history.records.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Clear", role: .destructive) { confirmingClear = true }
+                        // On the button, so the popover points at it.
+                        .confirmationDialog(
+                            "Delete all sessions?", isPresented: $confirmingClear, titleVisibility: .visible
+                        ) {
+                            Button("Delete All", role: .destructive) { history.clear() }
+                        } message: {
+                            Text("What was said on past calls is removed from this device.")
+                        }
                 }
             }
-        }
-        .confirmationDialog("Delete all sessions?", isPresented: $confirmingClear, titleVisibility: .visible) {
-            Button("Delete All", role: .destructive) { history.clear() }
-        } message: {
-            Text("What was said on past calls is removed from this device.")
         }
     }
 
