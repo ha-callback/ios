@@ -189,7 +189,32 @@ package (`npm pack @mdi/svg`) and run
 `python3 scripts/mdi_symbols.py <package>/svg Callback/Assets.xcassets <names…>`
 with every icon in use (it rewrites the folder). In a toolbar, use
 `Image("mdi.x")` with an accessibility label: a `Label` there showed its title.
-`ASSETCATALOG_COMPILER_APPICON_NAME` is empty because there's no app icon yet.
+App icon: MDI home with the MDI phone handset cut out, centred on the whole
+house, and the two phone-in-talk waves outside the roof (the house is
+calling), white on `#03A9F4` (Home Assistant blue).
+
+- iOS and macOS: `Callback/AppIcon.icon`, an Icon Composer document (open it
+  in Icon Composer to tweak). Background is an automatic gradient from
+  `#03A9F4`; the waves (front) and the house are separate glass layers, so
+  the system draws Liquid Glass, dark, tinted and clear looks itself. actool
+  also renders flat fallbacks from it for iOS 17–25 and macOS 14–25, so
+  there is no `AppIcon.appiconset` any more. xcodegen files it as
+  `wrapper.icon`; Xcode still passes it to actool, which is what counts.
+- visionOS: `.icon` doesn't cover it, so `Assets.xcassets/AppIcon.solidimagestack`
+  (solid blue Back, transparent Front) is the visionOS icon; actool picks it
+  for xros only.
+- Preview any look with `ictool` (inside Icon Composer.app/Contents/Executables):
+  `ictool Callback/AppIcon.icon --export-image --output-file out.png --platform iOS
+  --rendition Default --width 1024 --height 1024 --scale 1` (renditions:
+  Default, Dark, TintedLight, TintedDark, ClearLight, ClearDark).
+- Generator: `design/icon_mark.py` builds the mark; from an empty folder,
+  `python3 <repo>/ios/design/generate_icons.py <repo>/ios/design` writes
+  `AppIcon.icon`, `app.svg` (flat reference, kept as `design/app-icon.svg`),
+  `vision-front.svg`, `ha.svg` (Home Assistant brand icon, kept as
+  `design/ha-brand-icon.svg`) and Android's `ic_launcher_foreground.xml`.
+  `swiftc design/render_png.swift` makes a tool that renders an SVG to a PNG
+  at an exact size (`<svg> <png> <px> [opaque]`) for the visionOS and Home
+  Assistant PNGs.
 
 Dependency injection follows apple-nope, with
 [SwiftDependencyInjection](https://github.com/squeaky-nose/SwiftDependencyInjection):
