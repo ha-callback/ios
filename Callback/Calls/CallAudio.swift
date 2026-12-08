@@ -1,4 +1,7 @@
 import AVFoundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Microphone capture and speaker playback for one call.
 ///
@@ -84,6 +87,8 @@ final class CallAudio {
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
             try session.setPreferredIOBufferDuration(0.02)
+            // Otherwise iOS silences haptics while the microphone is on.
+            try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             DebugLog.shared.log("audio", "audio session configured: playAndRecord/voiceChat")
         } catch {
             DebugLog.shared.log("audio", "audio session configuration failed: \(error)")
@@ -370,6 +375,17 @@ final class CallAudio {
             buffer.floatChannelData![0].update(from: ptr.baseAddress!, count: samples.count)
         }
         playWhole(buffer, label: "tone \(tone.rawValue)", completion: completion)
+    }
+
+    /// A short tap with the listening beep, for when the phone is at your ear.
+    /// iOS only plays haptics while the app is on screen.
+    func buzz() {
+        #if os(iOS)
+        DispatchQueue.main.async {
+            let generator = UIImpactFeedbackGenerator(style: .heavy)
+            generator.impactOccurred()
+        }
+        #endif
     }
 
     /// The caller interrupted: stop at once and drop everything queued.

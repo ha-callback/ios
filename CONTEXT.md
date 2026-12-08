@@ -216,7 +216,9 @@ use `.forPreview()`, which swaps in the in-memory services. `AppState` and
   / `endStream`, `played` is sent when an item finishes. `stopPlayback()`
   serves `stop_playback` (barge-in).
 - `stream_mic{enabled}`: stream the mic for the whole call, not just while
-  listening. `listen{tone:false}` means don't beep.
+  listening. `listen{tone:false}` means don't beep. The beep comes with a
+  haptic tap (`CallAudio.buzz`); the audio session allows haptics while
+  recording, and iOS only plays them while the app is on screen.
 - App log lines are sent to Home Assistant as `log{message}`, so they show up
   in the integration's diagnostics and Last call sensor.
 

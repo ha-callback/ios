@@ -396,7 +396,10 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             let tone = msg["tone"] as? Bool ?? true
             log("listening (tone=\(tone), microphone connected=\(audio.microphoneReady))")
             audio.microphoneNeeded()
-            if tone { audio.play(tone: .listen) {} }
+            if tone {
+                audio.play(tone: .listen) {}
+                audio.buzz()
+            }
             listeningLock.withLock { heard = Data(); levelPeak = 0; levelBytes = 0 }
             audioWaitingForLine["user"] = nil
             listening = true

@@ -86,7 +86,8 @@ production. The app detects which one it is from its provisioning profile.
 - **Natural conversations** (Callback integration 0.8.0+): speech plays as
   it arrives instead of after the whole clip; with barge-in the microphone
   streams the whole call and Home Assistant can stop playback when you talk
-  over it; the "your turn" beep only plays when Home Assistant asks for it.
+  over it; the "your turn" beep only plays when Home Assistant asks for it,
+  and comes with a short haptic tap while the app is on screen.
 
 ## App Store checklist
 
