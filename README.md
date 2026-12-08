@@ -93,3 +93,6 @@ production. The app detects which one it is from its provisioning profile.
 ## License
 
 [MIT](LICENSE)
+
+Icons are [Material Design Icons](https://pictogrammers.com/library/mdi/) by
+Pictogrammers, [Apache 2.0](https://github.com/Templarian/MaterialDesign/blob/master/LICENSE).

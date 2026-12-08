@@ -22,7 +22,7 @@ struct QRScannerSheet: View {
                 } else {
                     ContentUnavailableView(
                         "Camera unavailable",
-                        systemImage: "camera.fill",
+                        image: "mdi.camera",
                         description: Text("Allow camera access for Callback in Settings, or scan the code with the Camera app.")
                     )
                 }

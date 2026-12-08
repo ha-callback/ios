@@ -40,7 +40,7 @@ struct InCallView: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: "house.fill")
+            Image("mdi.home")
                 .font(.system(size: 36))
                 .foregroundStyle(.white)
                 .frame(width: 80, height: 80)
@@ -62,7 +62,7 @@ struct InCallView: View {
         switch calls.activity {
         case .listening:
             Label(calls.muted ? "Listening, but you're muted" : "Listening",
-                  systemImage: calls.muted ? "mic.slash.fill" : "mic.fill")
+                  image: calls.muted ? "mdi.microphone-off" : "mdi.microphone")
                 .symbolEffect(.pulse, isActive: !calls.muted)
                 .foregroundStyle(calls.muted ? .red : .green)
                 .font(.headline)
@@ -134,13 +134,13 @@ struct InCallView: View {
                 Text(line.text)
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.trailing)
-                Image(systemName: "person.fill")
+                Image("mdi.account")
                     .foregroundStyle(.blue)
                     .frame(width: 20)
             }
         } else {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "house.fill")
+                Image("mdi.home")
                     .foregroundStyle(.orange)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 8) {
@@ -164,9 +164,9 @@ struct InCallView: View {
     @ViewBuilder private var controls: some View {
         if ringing {
             HStack(spacing: 64) {
-                roundButton("Decline", icon: "phone.down.fill", colour: .red) { calls.endActiveCall() }
+                roundButton("Decline", icon: "mdi.phone-hangup", colour: .red) { calls.endActiveCall() }
                 #if os(macOS)
-                roundButton("Answer", icon: "phone.fill", colour: .green) { calls.answer() }
+                roundButton("Answer", icon: "mdi.phone", colour: .green) { calls.answer() }
                 #endif
             }
         } else {
@@ -179,7 +179,7 @@ struct InCallView: View {
                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                Image(systemName: icon)
+                Image(icon)
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 76, height: 76)
@@ -197,11 +197,11 @@ struct InCallView: View {
     private var callControls: some View {
         VStack(spacing: 32) {
             HStack(spacing: 40) {
-                toggleButton("Mute", icon: "mic.slash.fill", isOn: calls.muted) {
+                toggleButton("Mute", icon: "mdi.microphone-off", isOn: calls.muted) {
                     calls.setMuted(!calls.muted)
                 }
                 if calls.canUseSpeaker {
-                    toggleButton("Speaker", icon: "speaker.wave.3.fill", isOn: calls.speakerOn) {
+                    toggleButton("Speaker", icon: "mdi.volume-high", isOn: calls.speakerOn) {
                         calls.setSpeaker(!calls.speakerOn)
                     }
                 }
@@ -209,7 +209,7 @@ struct InCallView: View {
             Button {
                 calls.endActiveCall()
             } label: {
-                Image(systemName: "phone.down.fill")
+                Image("mdi.phone-hangup")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 76, height: 76)
@@ -226,7 +226,7 @@ struct InCallView: View {
                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                Image(systemName: icon)
+                Image(icon)
                     .font(.system(size: 26, weight: .medium))
                     .foregroundStyle(isOn ? Color.black : Color.white)
                     .frame(width: 76, height: 76)

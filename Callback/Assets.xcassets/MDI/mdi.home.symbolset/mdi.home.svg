@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="3300" height="2200">
+ <g id="Notes">
+  <text id="template-version" x="2970" y="1924">Template v.3.0</text>
+ </g>
+ <g id="Guides">
+  <line id="Baseline-S" x1="263" x2="3036" y1="696" y2="696" stroke="none"/><line id="Capline-S" x1="263" x2="3036" y1="625.54" y2="625.54" stroke="none"/>
+  <line id="Baseline-M" x1="263" x2="3036" y1="1126.0" y2="1126.0" stroke="none"/><line id="Capline-M" x1="263" x2="3036" y1="1055.54" y2="1055.54" stroke="none"/>
+  <line id="Baseline-L" x1="263" x2="3036" y1="1556" y2="1556" stroke="none"/><line id="Capline-L" x1="263" x2="3036" y1="1485.54" y2="1485.54" stroke="none"/>
+ <line id="left-margin-Regular-S" x1="1391.0" x2="1391.0" y1="601.0" y2="721.0" stroke="none"/><line id="right-margin-Regular-S" x1="1460.530" x2="1460.530" y1="601.0" y2="721.0" stroke="none"/>
+  <line id="left-margin-Regular-M" x1="1391.0" x2="1391.0" y1="1031.0" y2="1151.0" stroke="none"/><line id="right-margin-Regular-M" x1="1479.800" x2="1479.800" y1="1031.0" y2="1151.0" stroke="none"/>
+  <line id="left-margin-Regular-L" x1="1391.0" x2="1391.0" y1="1461.0" y2="1581.0" stroke="none"/><line id="right-margin-Regular-L" x1="1505.552" x2="1505.552" y1="1461.0" y2="1581.0" stroke="none"/>
+ </g>
+ <g id="Symbols">
+ <g id="Regular-S" transform="matrix(2.8971 0 0 2.8971 1391.0 626.005)"><path d="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z"/></g>
+  <g id="Regular-M" transform="matrix(3.7000 0 0 3.7000 1391.0 1046.370)"><path d="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z"/></g>
+  <g id="Regular-L" transform="matrix(4.7730 0 0 4.7730 1391.0 1463.494)"><path d="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z"/></g>
+ </g>
+</svg>

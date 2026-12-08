@@ -58,7 +58,7 @@ struct SettingsView: View {
                     LabeledContent("Connection") {
                         // A Label here stretches the row on iOS, so icon and text are laid out by hand.
                         HStack(spacing: 6) {
-                            Image(systemName: isInsecure ? "exclamationmark.triangle.fill" : "lock.fill")
+                            Image(isInsecure ? "mdi.alert" : "mdi.lock")
                             Text(isInsecure ? "Not encrypted" : "Encrypted")
                         }
                         .foregroundStyle(isInsecure ? Color.orange : Color.secondary)
@@ -101,7 +101,8 @@ struct SettingsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { showingDebug = true } label: {
-                    Label("Debug", systemImage: "ladybug")
+                    Image("mdi.bug")
+                        .accessibilityLabel("Debug")
                 }
             }
         }

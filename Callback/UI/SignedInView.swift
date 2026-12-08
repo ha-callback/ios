@@ -21,17 +21,17 @@ struct SignedInView: View {
             NavigationStack {
                 HomeView(resolver)
             }
-            .tabItem { Label("Home", systemImage: "house.fill") }
+            .tabItem { Label("Home", image: "mdi.home") }
 
             NavigationStack {
                 CallsView(resolver)
             }
-            .tabItem { Label("Calls", systemImage: "clock.fill") }
+            .tabItem { Label("Calls", image: "mdi.history") }
 
             NavigationStack {
                 SettingsView(resolver)
             }
-            .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+            .tabItem { Label("Settings", image: "mdi.cog") }
         }
         #if !os(macOS)
         // Closes by itself when the call ends; hanging up is the way out.

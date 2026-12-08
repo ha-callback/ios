@@ -34,13 +34,13 @@ struct DebugLogSection: View {
             NavigationLink {
                 DebugLogView(log: log)
             } label: {
-                Label("View debug log", systemImage: "doc.text.magnifyingglass")
+                Label("View debug log", image: "mdi.file-search-outline")
             }
             ShareLink(
                 item: DebugLogFile(log: log, header: state.debugLogHeader),
-                preview: SharePreview("Callback debug log", image: Image(systemName: "doc.text"))
+                preview: SharePreview("Callback debug log", image: Image("mdi.file-document-outline"))
             ) {
-                Label("Share debug log", systemImage: "square.and.arrow.up")
+                Label("Share debug log", image: "mdi.export-variant")
             }
         } header: {
             Text("Debug log")

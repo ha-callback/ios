@@ -18,7 +18,7 @@ struct CallsView: View {
             if history.records.isEmpty && history.current == nil {
                 ContentUnavailableView(
                     "No calls yet",
-                    systemImage: "phone",
+                    image: "mdi.phone-outline",
                     description: Text("Calls with Home Assistant appear here, with what was said.")
                 )
             } else {
@@ -80,7 +80,7 @@ private struct CallRow: View {
                 Text(record.caller).font(.headline)
                 Spacer()
                 if live {
-                    Label("On call", systemImage: "phone.fill")
+                    Label("On call", image: "mdi.phone")
                         .font(.caption.bold())
                         .foregroundStyle(.green)
                 } else {
@@ -120,7 +120,7 @@ struct CallDetailView: View {
                 transcript(record)
                     .navigationTitle(record.caller)
             } else {
-                ContentUnavailableView("Call deleted", systemImage: "trash")
+                ContentUnavailableView("Call deleted", image: "mdi.delete-outline")
             }
         }
         #if os(iOS)
@@ -210,7 +210,7 @@ struct CallDetailView: View {
         let live: Bool
 
         var body: some View {
-            Label(text, systemImage: record.linesWithAudio > 0 ? "waveform" : "waveform.slash")
+            Label(text, image: record.linesWithAudio > 0 ? "mdi.waveform" : "mdi.volume-off")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
@@ -249,7 +249,7 @@ struct CallDetailView: View {
                         Text(line.text)
                             .multilineTextAlignment(.leading)
                         if hasAudio {
-                            Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
+                            Image(playing ? "mdi.stop-circle" : "mdi.play-circle")
                                 .symbolEffect(.pulse, isActive: playing)
                                 .foregroundStyle(fromCaller ? Color.white.opacity(0.9) : Color.accentColor)
                         }

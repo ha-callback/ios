@@ -46,7 +46,7 @@ struct HomeView: View {
             }
         } label: {
             VStack(spacing: 12) {
-                Image(systemName: onCall ? "phone.down.fill" : "phone.fill")
+                Image(onCall ? "mdi.phone-hangup" : "mdi.phone")
                     .font(.system(size: 64, weight: .semibold))
                 Text(onCall ? "Hang up" : "Call home")
                     .font(.title2.bold())

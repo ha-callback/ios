@@ -172,6 +172,16 @@ CallbackTests/      Swift Testing unit tests (iOS and Mac, hosted by the app):
                     CODE_SIGNING_ALLOWED=NO. CI only builds; it doesn't run them yet.
 ```
 
+Icons: Material Design Icons (Pictogrammers, `@mdi/svg`, Apache 2.0), the set
+Home Assistant uses, on iOS and Android alike. No SF Symbols. On Apple they're
+custom symbols in `Callback/Assets.xcassets/MDI` (`Image("mdi.phone")`,
+`Label(_, image: "mdi.phone")`), so they size with text. To add one, get the
+package (`npm pack @mdi/svg`) and run
+`python3 scripts/mdi_symbols.py <package>/svg Callback/Assets.xcassets <names…>`
+with every icon in use (it rewrites the folder). In a toolbar, use
+`Image("mdi.x")` with an accessibility label: a `Label` there showed its title.
+`ASSETCATALOG_COMPILER_APPICON_NAME` is empty because there's no app icon yet.
+
 Dependency injection follows apple-nope, with
 [SwiftDependencyInjection](https://github.com/squeaky-nose/SwiftDependencyInjection):
 services are protocols registered in `DependencyContainer.forApp()`; views

@@ -67,7 +67,7 @@ struct LoginView: View {
 
     private var welcome: some View {
         VStack(spacing: 16) {
-            Image(systemName: "phone.badge.waveform.fill")
+            Image("mdi.phone-in-talk")
                 .font(.system(size: 56))
                 .foregroundStyle(.orange)
                 .symbolRenderingMode(.hierarchical)
@@ -106,7 +106,7 @@ struct LoginView: View {
             viewModel.logInWithHomeAssistant()
         } label: {
             HStack {
-                Label("Log in with Home Assistant", systemImage: "person.badge.key")
+                Label("Log in with Home Assistant", image: "mdi.account-key")
                 if viewModel.signingIn {
                     ProgressView()
                 }
@@ -121,7 +121,7 @@ struct LoginView: View {
         Button {
             viewModel.scanQRCode()
         } label: {
-            Label("Scan QR code", systemImage: "qrcode.viewfinder")
+            Label("Scan QR code", image: "mdi.qrcode-scan")
                 .frame(maxWidth: .infinity)
         }
     }
@@ -132,17 +132,18 @@ struct LoginView: View {
             Menu {
                 ShareLink(
                     item: DebugLogFile(log: state.log, header: state.debugLogHeader),
-                    preview: SharePreview("Callback debug log", image: Image(systemName: "doc.text"))
+                    preview: SharePreview("Callback debug log", image: Image("mdi.file-document-outline"))
                 ) {
-                    Label("Share debug log", systemImage: "square.and.arrow.up")
+                    Label("Share debug log", image: "mdi.export-variant")
                 }
                 Button {
                     showingDebugLog = true
                 } label: {
-                    Label("View debug log", systemImage: "doc.text.magnifyingglass")
+                    Label("View debug log", image: "mdi.file-search-outline")
                 }
             } label: {
-                Label("Debug", systemImage: "ladybug")
+                Image("mdi.bug")
+                    .accessibilityLabel("Debug")
             }
         }
     }
