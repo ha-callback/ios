@@ -13,6 +13,11 @@ packages:
   SwiftDependencyInjection:
     url: https://github.com/squeaky-nose/SwiftDependencyInjection
     from: 1.0.1
+  # Crash reports (Crashlytics only, no Analytics). Off without a real
+  # Callback/GoogleService-Info.plist.
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: 13.2.0
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -28,6 +33,24 @@ targets:
     sources: [Callback]
     dependencies:
       - package: SwiftDependencyInjection
+      - package: Firebase
+        product: FirebaseCrashlytics
+    postBuildScripts:
+      # Upload symbols so Crashlytics can read crash reports. Release builds
+      # only, and only with a real Firebase config.
+      - name: Upload symbols to Crashlytics
+        basedOnDependencyAnalysis: false
+        script: |
+          [ "$CONFIGURATION" = "Release" ] || exit 0
+          grep -q "YOUR_API_KEY" "${SRCROOT}/Callback/GoogleService-Info.plist" && exit 0
+          "${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"
+        inputFiles:
+          - ${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}
+          - ${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}
+          - ${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)
+          - ${SRCROOT}/Callback/GoogleService-Info.plist
     scheme:
       testTargets: [CallbackTests]
     settings:

@@ -42,6 +42,19 @@ Open `Callback.xcodeproj` and set your team. Then check `project.yml`:
 - `PRODUCT_BUNDLE_IDENTIFIER`: your App ID. The same ID is used on every
   platform, so one purchase covers iPhone, iPad, Mac and Vision Pro.
 
+Crash reports go to Firebase Crashlytics (no Analytics). The repo has a
+placeholder `Callback/GoogleService-Info.plist`, which leaves crash reporting
+off. To turn it on, add an iOS app with your bundle ID in the Firebase
+console, download its `GoogleService-Info.plist` over the placeholder, and
+keep it out of commits:
+
+```bash
+git update-index --skip-worktree Callback/GoogleService-Info.plist
+```
+
+Release builds upload their symbols to Crashlytics (a build phase in
+`project.yml`).
+
 The app doesn't have a relay address built in: Home Assistant tells it which
 relay to use. For a personal build, pick "My own build of the app" in the
 integration, which then pushes with your APNs key itself. For an App Store

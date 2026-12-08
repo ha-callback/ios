@@ -96,13 +96,19 @@ xcodegen && open Callback.xcodeproj
 ```
 
 CI (`.github/workflows/build.yml`) builds unsigned for iOS, macOS and
-visionOS on macos-15. Signing, the push entitlement and the App Store
+visionOS on macos-15. Firebase (firebase-ios-sdk 13, Crashlytics only) is a
+Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
+the user's real one sits on top locally with `git update-index
+--skip-worktree`, so never stage it. Release builds upload dSYMs in a
+post-build script. Signing, the push entitlement and the App Store
 checklist are in `README.md`. The bundle id is still the placeholder
 `com.example.hacallback`.
 
 ```
 Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
-                    DebugLog (in-app log, also sent to HA), Services (protocols)
+                    DebugLog (in-app log, also sent to HA), Services (protocols),
+                    CrashReporting (Firebase Crashlytics; off with the
+                    placeholder GoogleService-Info.plist and in unit tests)
 Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth + QR pairing),
                     RelayClient, TokenStore, Keychain, HTTP
                     Registration asks HA (GET /api/callback/devices) for
