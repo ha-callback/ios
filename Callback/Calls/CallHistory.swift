@@ -22,6 +22,13 @@ struct CallRecord: Codable, Identifiable, Equatable {
     /// Why the call was placed and which assistant answered; nil for calls
     /// before Home Assistant sent it.
     var info: CallInfo?
+    /// This device called Home Assistant; nil for calls saved before this
+    /// was kept.
+    var outgoing: Bool?
+
+    /// This device placed the call. Older calls go by what Home Assistant
+    /// said started it.
+    var isOutgoing: Bool { outgoing ?? (info?.trigger == "app") }
 
     var duration: TimeInterval? { endedAt.map { $0.timeIntervalSince(startedAt) } }
 
@@ -170,6 +177,7 @@ final class CallHistory: ObservableObject {
     private let settings: DeviceSettings
     private let now: () -> Date
     private var subscriptions: Set<AnyCancellable> = []
+    private weak var calls: CallManager?
     /// Audio paired with lines of the call in progress, by line index.
     private var currentAudio: [Int: RecordedAudio] = [:]
 
@@ -179,6 +187,7 @@ final class CallHistory: ObservableObject {
         self.audio = audio
         self.settings = settings
         self.now = now
+        self.calls = calls
         savesCallAudio = settings.savesCallAudio
         records = store.load()
         // @Published sends the new value as it's set, on the main thread.
@@ -234,7 +243,8 @@ final class CallHistory: ObservableObject {
     private func callerChanged(_ caller: String?) {
         if let caller {
             guard current == nil else { return }
-            current = CallRecord(id: UUID(), caller: caller, startedAt: now(), lines: [])
+            current = CallRecord(id: UUID(), caller: caller, startedAt: now(), lines: [],
+                                 outgoing: calls?.activeCallIsOutgoing ?? false)
         } else if var finished = current {
             current = nil
             let heard = currentAudio

@@ -27,6 +27,8 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     }
 
     @Published private(set) var activeCaller: String?
+    /// This phone placed the call in progress (set before activeCaller).
+    private(set) var activeCallIsOutgoing = false
     @Published private(set) var transcript: [Line] = []
     /// Audio for lines of `transcript`, by index, as it's paired up.
     @Published private(set) var lineAudio: [Int: RecordedAudio] = [:]
@@ -221,7 +223,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     }
 
     /// Reset what the call screen shows, as a call is taken.
-    private func callStarted(_ session: CallSession) {
+    private func callStarted(_ session: CallSession, outgoing: Bool) {
         transcript = []
         lineAudio = [:]
         activity = .idle
@@ -230,6 +232,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         connectedAt = nil
         muted = false
         speakerWanted = false
+        activeCallIsOutgoing = outgoing
         activeCaller = session.caller
     }
 
@@ -303,7 +306,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         }
         session.log("CallKit answer action")
         ringTimers.removeValue(forKey: action.callUUID)?.invalidate()
-        callStarted(session)
+        callStarted(session, outgoing: false)
         session.answer()
         action.fulfill()
     }
@@ -314,7 +317,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
             return action.fail()
         }
         session.log("CallKit start (outgoing) action")
-        callStarted(session)
+        callStarted(session, outgoing: true)
         let update = CXCallUpdate()
         update.remoteHandle = action.handle
         update.localizedCallerName = session.caller

@@ -75,6 +75,17 @@ private struct CallRow: View {
     let live: Bool
 
     var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(record.isOutgoing ? "mdi.phone-outgoing" : "mdi.phone-incoming")
+                .font(.title2)
+                .foregroundStyle(record.isOutgoing ? Color.green : Color.homeAssistantBlue)
+                .accessibilityLabel(record.isOutgoing ? "Outgoing call" : "Incoming call")
+            details
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var details: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(record.caller).font(.headline)
@@ -94,7 +105,6 @@ private struct CallRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
         }
-        .padding(.vertical, 2)
     }
 
     private var summary: String {

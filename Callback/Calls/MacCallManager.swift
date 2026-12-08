@@ -16,6 +16,8 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     enum Phase { case ringing, connecting, active }
 
     @Published private(set) var activeCaller: String?
+    /// This Mac placed the call in progress (set before activeCaller).
+    private(set) var activeCallIsOutgoing = false
     @Published private(set) var phase: Phase?
     @Published private(set) var transcript: [Line] = []
     /// Audio for lines of `transcript`, by index, as it's paired up.
@@ -112,7 +114,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         let session = makeSession(callID: callID, caller: caller)
         self.session = session
         notificationID = notification.request.identifier
-        callStarted(caller: caller)
+        callStarted(caller: caller, outgoing: false)
         phase = .ringing
         // Connect while ringing so Home Assistant can stop the ringing if
         // another device answers first.
@@ -132,7 +134,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
                 let callID = try await client.startCall()
                 let session = makeSession(callID: callID, caller: "Home Assistant")
                 self.session = session
-                callStarted(caller: "Home Assistant")
+                callStarted(caller: "Home Assistant", outgoing: true)
                 phase = .connecting
                 session.answer()
                 session.audioDidActivate()
@@ -169,7 +171,8 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     /// Reset what the call window shows, for a new call.
-    private func callStarted(caller: String) {
+    private func callStarted(caller: String, outgoing: Bool) {
+        activeCallIsOutgoing = outgoing
         activeCaller = caller
         transcript = []
         lineAudio = [:]

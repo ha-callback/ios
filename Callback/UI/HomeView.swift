@@ -12,18 +12,20 @@ struct HomeView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 32) {
-                callButton
-                    .padding(.top, 48)
-                Text(caption)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
+        GeometryReader { screen in
+            ScrollView {
+                VStack(spacing: 32) {
+                    callButton
+                    Text(caption)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
+                }
+                .padding(24)
+                // Centred on the screen; scrolls if it doesn't fit.
+                .frame(maxWidth: .infinity, minHeight: screen.size.height)
             }
-            .padding(24)
-            .frame(maxWidth: .infinity)
         }
         .alert("Couldn't start the call", isPresented: Binding(
             get: { calls.callError != nil }, set: { if !$0 { calls.callError = nil } }

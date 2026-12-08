@@ -144,7 +144,11 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
 Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
                     LoginView + LoginViewModel (iPhone/iPad: scan QR or log in with HA; Mac and
                     Vision Pro: log in with HA only),
-                    HomeView ("Call home"), CallsView (the Calls tab: call history; a call's
+                    HomeView ("Call home": a green button centred on the screen),
+                    CallsView (the Calls tab: call history, each row with an incoming
+                    (Home Assistant blue, Color.homeAssistantBlue in UI/Colors.swift) or
+                    outgoing (green) icon from CallRecord.isOutgoing: `outgoing`, set from
+                    CallManager.activeCallIsOutgoing, or for older calls `info.trigger == "app"`; a call's
                     screen shows saved-audio stats at the top and lines with audio
                     play when tapped, with a bar under the bubble from ClipPlayer.progress; CallHistory saves audio only when Settings →
                     "Save call audio" is on (default on, `saves_call_audio`), after
