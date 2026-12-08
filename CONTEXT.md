@@ -96,7 +96,7 @@ xcodegen && open Callback.xcodeproj
 ```
 
 CI (`.github/workflows/build.yml`) builds unsigned for iOS, macOS and
-visionOS on macos-15. Firebase (firebase-ios-sdk 13, Crashlytics only) is a
+visionOS on macos-26 (Firebase 13 needs Xcode 26+). Firebase (firebase-ios-sdk 13, Crashlytics only) is a
 Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
 the user's real one sits on top locally with `git update-index
 --skip-worktree`, so never stage it. Release builds upload dSYMs in a
