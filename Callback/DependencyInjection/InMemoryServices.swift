@@ -66,8 +66,12 @@ actor InMemorySessionStore: SessionStore {
 /// Signs in to every server, with `session` (or one for that server).
 struct StubLoginService: LoginService {
     var session: HASession?
+    /// Act like a Home Assistant that only answers over http.
+    var httpOnly = false
 
-    func checkServer(baseURL: URL) async throws {}
+    func checkServer(baseURL: URL) async throws {
+        if httpOnly && baseURL.scheme == "https" { throw URLError(.secureConnectionFailed) }
+    }
 
     func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession {
         session ?? Self.session(for: baseURL)

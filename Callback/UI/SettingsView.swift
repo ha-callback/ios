@@ -52,11 +52,27 @@ struct SettingsView: View {
                 Text("Keeps a recording of what's said on each call, encrypted and on this device only, so you can tap a line in Calls to hear it again. Recordings are deleted with their call.")
             }
 
-            Section("Home Assistant") {
+            Section {
                 LabeledContent("Server", value: state.session?.baseURL.host() ?? "")
+                if state.session != nil {
+                    LabeledContent("Connection") {
+                        // A Label here stretches the row on iOS, so icon and text are laid out by hand.
+                        HStack(spacing: 6) {
+                            Image(systemName: isInsecure ? "exclamationmark.triangle.fill" : "lock.fill")
+                            Text(isInsecure ? "Not encrypted" : "Encrypted")
+                        }
+                        .foregroundStyle(isInsecure ? Color.orange : Color.secondary)
+                    }
+                }
                 LabeledContent("Status", value: state.registration)
                 if state.registrationFailed {
                     Button("Retry") { Task { await state.register() } }
+                }
+            } header: {
+                Text("Home Assistant")
+            } footer: {
+                if isInsecure {
+                    Text("This server uses http, which isn't encrypted. People on the same network could see what's said on calls. Use https if you can, for example Home Assistant Cloud or a reverse proxy, then sign out and log in with the https address.")
                 }
             }
 
@@ -93,6 +109,9 @@ struct SettingsView: View {
             DebugView(resolver)
         }
     }
+
+    /// Signed in over plain http.
+    private var isInsecure: Bool { state.session?.baseURL.scheme == "http" }
 }
 
 #Preview("Settings") {

@@ -62,6 +62,14 @@ Sign-in, two ways: **OAuth** with Home Assistant's own login page (IndieAuth
 `hacallback://auth-callback`, PKCE S256), or **QR pairing** from the
 integration.
 
+The typed address may leave out the scheme: `LoginAPI.candidates` gives
+`https://` then `http://`, and `AppState.findServer` uses the first that
+answers (only network errors move on; an HTTP error like 404 stops). If only
+http answers (or `http://` was typed), `LoginViewModel` shows "Log in
+without encryption?" and waits for "Continue with http". ATS still allows
+http only for local addresses. Settings shows a "Connection" row (Encrypted / Not
+encrypted) and, for http, a footer explaining the risk.
+
 ### Working conventions
 
 - Commit and push straight to `main` (no PRs so far). CI runs on every push;
@@ -125,7 +133,8 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
                     (AVAudioPlayer replay of one line; stops without releasing the
                     audio session when a call starts)
 Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
-                    LoginView + LoginViewModel (scan QR / log in with HA),
+                    LoginView + LoginViewModel (iPhone/iPad: scan QR or log in with HA; Mac and
+                    Vision Pro: log in with HA only),
                     HomeView ("Call home"), CallsView (the Calls tab: call history; a call's
                     screen shows saved-audio stats at the top and lines with audio
                     play when tapped, with a bar under the bubble from ClipPlayer.progress; CallHistory saves audio only when Settings →
@@ -151,8 +160,16 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     view/share debug log, room for more debug tools), QRScannerSheet,
                     MacCallView (the Mac's call window: InCallView at 380×640, with
                     Answer/Decline while ringing; floats above other windows via the
-                    NSWindow level, since SwiftUI's windowLevel needs macOS 15),
+                    NSWindow level, since SwiftUI's windowLevel needs macOS 15; macOS
+                    restores it at launch with no call, so it closes itself then and
+                    opens the main window, id "main", if nothing else is showing),
                     DebugLogView
+CallbackTests/      Swift Testing unit tests (iOS and Mac, hosted by the app):
+                    login address candidates, findServer, the http warning.
+                    TestSupport has ScriptedLoginService and helpers that build a
+                    fresh container per test. Run: xcodegen, then
+                    xcodebuild test -scheme Callback -destination <an iPhone simulator>
+                    CODE_SIGNING_ALLOWED=NO. CI only builds; it doesn't run them yet.
 ```
 
 Dependency injection follows apple-nope, with

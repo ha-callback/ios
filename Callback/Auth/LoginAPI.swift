@@ -85,6 +85,14 @@ struct LoginAPI: LoginService {
         return comps.url!.absoluteString
     }
 
+    /// Addresses to try for what was typed: as typed when it has a scheme,
+    /// otherwise https first, then http.
+    static func candidates(_ text: String) -> [URL] {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.contains("://") { return normalize(t).map { [$0] } ?? [] }
+        return ["https://", "http://"].compactMap { normalize($0 + t) }
+    }
+
     static func normalize(_ text: String) -> URL? {
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.contains("://") { t = "http://" + t }

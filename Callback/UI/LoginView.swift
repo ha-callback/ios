@@ -2,7 +2,8 @@ import AuthenticationServices
 import SwiftDependencyInjection
 import SwiftUI
 
-/// The signed-out screen: two ways to connect to Home Assistant.
+/// The signed-out screen. iPhone and iPad can pair by scanning a QR code or
+/// log in with Home Assistant; the Mac and Vision Pro only log in.
 struct LoginView: View {
     private let resolver: DependencyContainer
     @ObservedObject private var state: AppState
@@ -38,7 +39,17 @@ struct LoginView: View {
             Button("Cancel", role: .cancel) {}
             Button("Continue") { Task { await signIn() } }
         } message: {
-            Text("Enter your Home Assistant's address. Its own login page opens next.")
+            Text("Enter your Home Assistant's address. Without http:// or https://, https is tried first. Its own login page opens next.")
+        }
+        // Closing the alert clears insecureServer before a button's action runs, so the
+        // address reaches the buttons through `presenting`.
+        .alert("Log in without encryption?", isPresented: Binding(
+            get: { viewModel.insecureServer != nil }, set: { if !$0 { viewModel.insecureServer = nil } }
+        ), presenting: viewModel.insecureServer) { url in
+            Button("Cancel", role: .cancel) { viewModel.cancelInsecure() }
+            Button("Continue with http", role: .destructive) { Task { await viewModel.continueInsecure(at: url) } }
+        } message: { url in
+            Text(LoginViewModel.insecureWarning(for: url))
         }
         .alert("Couldn't log in", isPresented: Binding(
             get: { viewModel.signInError != nil }, set: { if !$0 { viewModel.signInError = nil } }
@@ -71,57 +82,50 @@ struct LoginView: View {
 
     private var buttons: some View {
         VStack(spacing: 12) {
-            pairButton
+            #if os(iOS)
+            scanButton
                 .buttonStyle(.borderedProminent)
-            Button {
-                viewModel.logInWithHomeAssistant()
-            } label: {
-                HStack {
-                    Label("Log in with Home Assistant", systemImage: "person.badge.key")
-                    if viewModel.signingIn {
-                        ProgressView()
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            Text(pairingHelp)
+            logInButton
+                .buttonStyle(.bordered)
+            Text("To get a QR code, open the Callback device in Home Assistant and press \"New pairing code\".")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
+            #else
+            logInButton
+                .buttonStyle(.borderedProminent)
+            #endif
         }
         .controlSize(.large)
         .disabled(busy)
     }
 
-    /// Scan the pairing QR code on iPhone and iPad; Macs and Vision Pro have
-    /// no scanner, so they paste the pairing link instead.
-    @ViewBuilder
-    private var pairButton: some View {
-        #if os(iOS)
+    private var logInButton: some View {
+        Button {
+            viewModel.logInWithHomeAssistant()
+        } label: {
+            HStack {
+                Label("Log in with Home Assistant", systemImage: "person.badge.key")
+                if viewModel.signingIn {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    #if os(iOS)
+    /// Pair by scanning the QR code Home Assistant shows.
+    private var scanButton: some View {
         Button {
             viewModel.scanQRCode()
         } label: {
             Label("Scan QR code", systemImage: "qrcode.viewfinder")
                 .frame(maxWidth: .infinity)
         }
-        #else
-        PasteButton(payloadType: String.self) { strings in
-            guard let link = strings.first else { return }
-            Task { @MainActor in await viewModel.pair(link: link) }
-        }
-        .labelStyle(.titleAndIcon)
-        #endif
     }
-
-    private var pairingHelp: String {
-        #if os(iOS)
-        return "To get a QR code, open the Callback device in Home Assistant and press \"New pairing code\"."
-        #else
-        return "In Home Assistant open the Callback device and press \"New pairing code\". Open the link in the notification that appears on this device, or copy it and paste it here."
-        #endif
-    }
+    #endif
 
     private var debugMenu: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
@@ -175,6 +179,15 @@ private extension View {
 #Preview("Signed out") {
     NavigationStack {
         LoginView(.forPreview(signedIn: false))
+    }
+}
+
+#Preview("Warning about http") {
+    let resolver = DependencyContainer.forPreview(signedIn: false)
+    let viewModel = LoginViewModel(resolver)
+    viewModel.insecureServer = URL(string: "http://homeassistant.local:8123")
+    return NavigationStack {
+        LoginView(resolver, viewModel: viewModel)
     }
 }
 

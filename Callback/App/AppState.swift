@@ -86,6 +86,24 @@ final class AppState: ObservableObject {
 
     /// Sign in on Home Assistant's own login page (see OAuthRequest).
     /// `authenticate` shows the system sign-in sheet and returns its callback.
+    /// The first of `candidates` that answers as a Home Assistant with
+    /// Callback. Moves on only when a server can't be reached; any answer
+    /// (such as "Callback isn't installed") is the result.
+    func findServer(_ candidates: [URL]) async throws -> URL {
+        var lastError: Error = URLError(.badURL)
+        for url in candidates {
+            do {
+                try await login.checkServer(baseURL: url)
+                log.log("app", "found Home Assistant at \(url.scheme ?? "?")://\(url.host() ?? "?")")
+                return url
+            } catch let error as URLError {
+                log.log("app", "no answer from \(url.scheme ?? "?")://\(url.host() ?? "?"): \(error.code.rawValue)")
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
     func signIn(baseURL url: URL, authenticate: (OAuthRequest) async throws -> URL) async throws {
         try await login.checkServer(baseURL: url)
         let request = OAuthRequest(baseURL: url)

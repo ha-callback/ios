@@ -60,7 +60,7 @@ struct CallbackApp: App {
     #endif
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: MainWindowID.value) {
             RootView(delegate.resolver)
                 #if os(macOS)
                 .frame(minWidth: 420, minHeight: 520)
@@ -79,6 +79,10 @@ struct CallbackApp: App {
         .defaultPosition(.topTrailing)
         #endif
     }
+}
+
+enum MainWindowID {
+    static let value = "main"
 }
 
 #if os(macOS)

@@ -28,6 +28,8 @@ targets:
     sources: [Callback]
     dependencies:
       - package: SwiftDependencyInjection
+    scheme:
+      testTargets: [CallbackTests]
     settings:
       base:
         # Must match the bundle ID registered with APNs / the relay.
@@ -64,3 +66,13 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: hacallback
             CFBundleURLSchemes: [hacallback]
+  CallbackTests:
+    type: bundle.unit-test
+    platform: auto
+    supportedDestinations: [iOS, macOS]
+    sources: [CallbackTests]
+    dependencies:
+      - target: Callback
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
