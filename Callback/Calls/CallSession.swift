@@ -430,7 +430,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
             }
             if !pcm.isEmpty { audioReady(RecordedAudio(pcm: pcm, rate: 16000, channels: 1), role: "user") }
         case "transcript":
-            log("transcript \(msg["role"] as? String ?? ""): \(msg["text"] as? String ?? "")")
+            log("transcript \(msg["role"] as? String ?? ""): \(FullLogging.shared.said(msg["text"] as? String ?? ""))")
             let role = msg["role"] as? String ?? ""
             onTranscript?(role, msg["text"] as? String ?? "")
             lineArrived(role: role)

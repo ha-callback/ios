@@ -88,6 +88,8 @@ production. The app detects which one it is from its provisioning profile.
   streams the whole call and Home Assistant can stop playback when you talk
   over it; the "your turn" beep only plays when Home Assistant asks for it,
   and comes with a short haptic tap while the app is on screen.
+- **Debug log**: what's said on calls isn't logged, only how long each line
+  was, unless you turn on **Full logging** in Settings > Debug for 30 minutes.
 
 ## App Store checklist
 

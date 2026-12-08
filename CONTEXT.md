@@ -106,7 +106,10 @@ checklist are in `README.md`. The bundle id is still the placeholder
 
 ```
 Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
-                    DebugLog (in-app log, also sent to HA), Services (protocols),
+                    DebugLog (in-app log, also sent to HA), FullLogging
+                    (transcripts logged as their length unless "Full logging
+                    for 30 minutes" is on in Debug; end time in UserDefaults),
+                    Services (protocols),
                     CrashReporting (Firebase Crashlytics; off with the
                     placeholder GoogleService-Info.plist and in unit tests)
 Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth + QR pairing),
@@ -163,7 +166,7 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     SettingsView ("This device" card with name, "Show calls in
                     Recents" switch (iOS/visionOS, default on) +
                     satellite entity ID from registration, then server/status card, sign out; trailing Debug button → DebugView with
-                    view/share debug log, room for more debug tools), QRScannerSheet,
+                    view/share debug log and a Full logging section), QRScannerSheet,
                     MacCallView (the Mac's call window: InCallView at 380×640, with
                     Answer/Decline while ringing; floats above other windows via the
                     NSWindow level, since SwiftUI's windowLevel needs macOS 15; macOS
@@ -210,6 +213,11 @@ use `.forPreview()`, which swaps in the in-memory services. `AppState` and
   channel 0 is the processed mic, so the converter takes it with
   `channelMap = [0]`. Mixing down (`downmix`) failed on the Mac
   ("SetLayouts failed 'fmt?'") and Home Assistant heard nothing.
+- The debug log (file, system log and the copy sent to Home Assistant)
+  only records how long each transcript line is ("transcript user: 12
+  characters"), because people share it. Debug > Full logging turns on the
+  words for 30 minutes (`FullLogging`, end time kept in settings), then it
+  turns itself off.
 - While listening, the debug log shows the mic's peak level every 2 s
   ("(silent)" at 0%), so a dead mic is easy to spot.
 - Playback is items made of streamed segments: `beginStream` / `appendStream`

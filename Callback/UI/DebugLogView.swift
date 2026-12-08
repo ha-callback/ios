@@ -13,6 +13,7 @@ struct DebugView: View {
     var body: some View {
         Form {
             DebugLogSection(resolver)
+            FullLoggingSection(resolver)
         }
         .formStyle(.grouped)
         .navigationTitle("Debug")
@@ -46,6 +47,44 @@ struct DebugLogSection: View {
             Text("Debug log")
         } footer: {
             Text("The log covers calls, push and pairing. It contains no passwords or tokens.")
+        }
+    }
+}
+
+/// "Full logging for 30 minutes": what's said on calls, word for word.
+struct FullLoggingSection: View {
+    private let log: DebugLogging
+    @ObservedObject private var fullLogging = FullLogging.shared
+
+    init(_ resolver: DependencyContainer) {
+        log = resolver.resolveRequired()
+    }
+
+    var body: some View {
+        Section {
+            // Re-read every few seconds so the switch turns off when time's up.
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                Toggle(isOn: Binding(get: { fullLogging.isOn }, set: setFullLogging)) {
+                    Text("Full logging for 30 minutes")
+                    if let until = fullLogging.until {
+                        Text("Until \(until.formatted(date: .omitted, time: .shortened))")
+                    }
+                }
+            }
+        } header: {
+            Text("Full logging")
+        } footer: {
+            Text("Normally the log only says how long each line on a call was. Turn this on to log exactly what was transcribed, word for word, so anyone you share the log with can read it. It turns itself off after 30 minutes.")
+        }
+    }
+
+    private func setFullLogging(_ on: Bool) {
+        if on {
+            fullLogging.turnOn()
+            log.log("debug", "full logging on for 30 minutes")
+        } else {
+            fullLogging.turnOff()
+            log.log("debug", "full logging off")
         }
     }
 }
