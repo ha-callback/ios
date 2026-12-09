@@ -11,7 +11,7 @@ struct CrashReportingTests {
         #expect(!CrashReporting.isConfigured(appID: ""))
     }
 
-    @Test func realAppIDIsOn() {
-        #expect(CrashReporting.isConfigured(appID: "1:1031932827338:ios:a60b924f8dd65948114633"))
+    @Test func anotherAppIDIsOn() {
+        #expect(CrashReporting.isConfigured(appID: "1:123456789012:ios:0123456789abcdef"))
     }
 }
