@@ -23,8 +23,10 @@ The apps are distributed through the App Store and Google Play; the integration
 through Home Assistant's Marketplace (core 2026.12, the successor to HACS, which
 still reads `hacs.json` and the `hacs/default` catalog).
 
-Brand: "Callback for Home Assistant". URL scheme: `hacallback://`. Bundle and
-application id are still the placeholder `com.example.hacallback`.
+Brand: "Callback for Home Assistant". URL scheme: `hacallback://`. iOS bundle
+id `com.sushant.ha-callback` and the publisher's team id are committed in
+`project.yml`; the Android application id is still the placeholder
+`com.example.hacallback`.
 
 ### How a call works
 
@@ -101,8 +103,14 @@ Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
 the user's real one sits on top locally with `git update-index
 --skip-worktree`, so never stage it. Release builds upload dSYMs in a
 post-build script. Signing, the push entitlement and the App Store
-checklist are in `README.md`. The bundle id is still the placeholder
-`com.example.hacallback`.
+checklist are in `README.md`. Bundle id `com.sushant.ha-callback`.
+Xcode Cloud: `ci_scripts/ci_post_clone.sh` runs XcodeGen (the project isn't
+in git) and writes the real Firebase plist from the secret workflow variable
+`GOOGLE_SERVICE_INFO_PLIST` (base64). `Package.resolved` is committed at the
+repo root and copied into the project by XcodeGen's `postGenCommand`, because
+Xcode Cloud builds with automatic package resolution off. Tested in a clean
+copy with `-disableAutomaticPackageResolution`, not yet on Xcode Cloud.
+`ITSAppUsesNonExemptEncryption` is NO (only OS encryption: HTTPS, CryptoKit).
 
 ```
 Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,

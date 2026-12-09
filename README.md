@@ -37,10 +37,15 @@ brew install xcodegen
 xcodegen
 ```
 
-Open `Callback.xcodeproj` and set your team. Then check `project.yml`:
+`project.yml` has the publisher's team ID (`DEVELOPMENT_TEAM`) and App ID
+(`PRODUCT_BUNDLE_IDENTIFIER`, `com.sushant.ha-callback`). For your own build,
+change both. The same App ID is used on every platform, so one purchase covers
+iPhone, iPad, Mac and Vision Pro.
 
-- `PRODUCT_BUNDLE_IDENTIFIER`: your App ID. The same ID is used on every
-  platform, so one purchase covers iPhone, iPad, Mac and Vision Pro.
+Swift package versions are pinned in `Package.resolved`; `xcodegen` copies it
+into the project. After updating packages in Xcode, copy
+`Callback.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
+back and commit it.
 
 Crash reports go to Firebase Crashlytics (no Analytics). The repo has a
 placeholder `Callback/GoogleService-Info.plist`, which leaves crash reporting
@@ -54,6 +59,18 @@ git update-index --skip-worktree Callback/GoogleService-Info.plist
 
 Release builds upload their symbols to Crashlytics (a build phase in
 `project.yml`).
+
+### Xcode Cloud
+
+The Xcode project isn't in git, so `ci_scripts/ci_post_clone.sh` makes it with
+XcodeGen right after Xcode Cloud clones the repo. To set up a workflow, run
+`xcodegen`, open the project and choose Integrate > Create Workflow with the
+`Callback` scheme. For crash reports, add a secret environment variable
+`GOOGLE_SERVICE_INFO_PLIST` to the workflow with the output of:
+
+```bash
+base64 < Callback/GoogleService-Info.plist | pbcopy
+```
 
 The app doesn't have a relay address built in: Home Assistant tells it which
 relay to use. For a personal build, pick "My own build of the app" in the
