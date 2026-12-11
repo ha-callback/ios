@@ -2,9 +2,12 @@ import FirebaseCore
 import FirebaseCrashlytics
 import Foundation
 
-/// Crash reports through Firebase Crashlytics (no Analytics). Needs a real
-/// `GoogleService-Info.plist` for this bundle ID; with the placeholder in the
-/// repo, and in unit tests, it stays off.
+/// Starts Firebase: Crashlytics crash reports, Analytics (active users and
+/// crash-free stats; iPhone, iPad and Mac), Performance (app start and
+/// network timings; iPhone, iPad and Vision Pro) and Remote Config (see
+/// RemoteFlags). These start on their own once Firebase is configured.
+/// Needs a real `GoogleService-Info.plist` for this bundle ID; with the
+/// placeholder in the repo, and in unit tests, it all stays off.
 enum CrashReporting {
     /// The placeholder's app ID (see Callback/GoogleService-Info.plist).
     static let placeholderAppID = "1:000000000000:ios:0000000000000000000000"
@@ -13,6 +16,9 @@ enum CrashReporting {
     static func isConfigured(appID: String) -> Bool {
         !appID.isEmpty && appID != placeholderAppID
     }
+
+    /// Firebase is running in this build (a real config).
+    static var isOn: Bool { FirebaseApp.app() != nil }
 
     static func start(log: DebugLogging) {
         guard NSClassFromString("XCTestCase") == nil else { return }
@@ -24,6 +30,6 @@ enum CrashReporting {
             return
         }
         FirebaseApp.configure(options: options)
-        log.log("crash", "crash reporting on")
+        log.log("crash", "Firebase on: crash reports, analytics, remote config")
     }
 }

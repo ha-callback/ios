@@ -98,8 +98,9 @@ xcodegen && open Callback.xcodeproj
 ```
 
 CI (`.github/workflows/build.yml`) builds unsigned for iOS, macOS and
-visionOS on macos-26 (Firebase 13 needs Xcode 26+). Firebase (firebase-ios-sdk 13, Crashlytics only) is a
-Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
+visionOS on macos-26 (Firebase 13 needs Xcode 26+). Firebase (firebase-ios-sdk 13: Crashlytics, Remote Config, Analytics on
+iOS/macOS only, Performance on iOS/visionOS only, via XcodeGen
+`destinationFilters`; `-ObjC` linker flag for Analytics) is a Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
 the user's real one sits on top locally with `git update-index
 --skip-worktree`, so never stage it. Release builds upload dSYMs in a
 post-build script. Signing, the push entitlement and the App Store
@@ -118,8 +119,14 @@ Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
                     (transcripts logged as their length unless "Full logging
                     for 30 minutes" is on in Debug; end time in UserDefaults),
                     Services (protocols),
-                    CrashReporting (Firebase Crashlytics; off with the
-                    placeholder GoogleService-Info.plist and in unit tests)
+                    CrashReporting (starts Firebase; off with the
+                    placeholder GoogleService-Info.plist and in unit tests),
+                    RemoteFlags (Remote Config, real-time updates) ->
+                    ServiceStatus: `relay_outage` (Boolean, set in the
+                    Firebase console) shows an alert on launch, a "!" badge
+                    on the Home tab and a banner at the top of Home.
+                    Settings > Debug > "Test crash reporting" crashes on
+                    purpose to check Crashlytics.
 Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth + QR pairing),
                     RelayClient, TokenStore, Keychain, HTTP
                     Registration asks HA (GET /api/callback/devices) for

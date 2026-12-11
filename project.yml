@@ -20,7 +20,8 @@ packages:
   SwiftDependencyInjection:
     url: https://github.com/squeaky-nose/SwiftDependencyInjection
     from: 1.0.1
-  # Crash reports (Crashlytics only, no Analytics). Off without a real
+  # Firebase: Crashlytics, Analytics (users, crash-free stats), Performance
+  # and Remote Config (relay_outage). Off without a real
   # Callback/GoogleService-Info.plist.
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
@@ -42,6 +43,15 @@ targets:
       - package: SwiftDependencyInjection
       - package: Firebase
         product: FirebaseCrashlytics
+      - package: Firebase
+        product: FirebaseRemoteConfig
+      # Analytics has no visionOS build; Performance has no macOS build.
+      - package: Firebase
+        product: FirebaseAnalytics
+        destinationFilters: [iOS, macOS]
+      - package: Firebase
+        product: FirebasePerformance
+        destinationFilters: [iOS, visionOS]
     postBuildScripts:
       # Upload symbols so Crashlytics can read crash reports. Release builds
       # only, and only with a real Firebase config.
@@ -64,6 +74,8 @@ targets:
       base:
         # Must match the bundle ID registered with APNs / the relay.
         PRODUCT_BUNDLE_IDENTIFIER: com.sushant.ha-callback
+        # Firebase Analytics (Swift packages) needs its Objective-C categories.
+        OTHER_LDFLAGS: "$(inherited) -ObjC"
         # 1 = iPhone, 2 = iPad, 7 = Apple Vision Pro (native).
         TARGETED_DEVICE_FAMILY: "1,2,7"
         SUPPORTS_MACCATALYST: NO

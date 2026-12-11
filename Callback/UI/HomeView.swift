@@ -5,16 +5,19 @@ import SwiftUI
 struct HomeView: View {
     @ObservedObject private var state: AppState
     @ObservedObject private var calls: CallManager
+    @ObservedObject private var status: ServiceStatus
 
     init(_ resolver: DependencyContainer) {
         state = resolver.resolveRequired()
         calls = resolver.resolveRequired()
+        status = resolver.resolveRequired()
     }
 
     var body: some View {
         GeometryReader { screen in
             ScrollView {
                 VStack(spacing: 32) {
+                    if status.relayOutage { OutageBanner() }
                     callButton
                     Text(caption)
                         .font(.callout)
@@ -69,6 +72,31 @@ struct HomeView: View {
             return "On a call with \(caller). What's said appears in Calls."
         }
         return "Talk to your Home Assistant's assistant. Ask anything it can do, like \"How many lights are on?\" The call stays open until you hang up or stay quiet."
+    }
+}
+
+/// The relay outage message, at the top of Home.
+struct OutageBanner: View {
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ServiceStatus.outageTitle).font(.headline)
+                Text(ServiceStatus.outageMessage).font(.callout)
+            }
+        } icon: {
+            Image("mdi.alert")
+                .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: 360, alignment: .leading)
+        .padding(16)
+        .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+#Preview("Relay outage") {
+    NavigationStack {
+        HomeView(.forPreview(relayOutage: true))
     }
 }
 

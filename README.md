@@ -47,25 +47,35 @@ into the project. After updating packages in Xcode, copy
 `Callback.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
 back and commit it.
 
-Crash reports go to Firebase Crashlytics (no Analytics). The repo has a
-placeholder `Callback/GoogleService-Info.plist`, which leaves crash reporting
-off. To turn it on, add an iOS app with your bundle ID in the Firebase
-console, download its `GoogleService-Info.plist` over the placeholder, and
-keep it out of commits:
+Firebase: Crashlytics (crash reports), Analytics (active users and
+crash-free stats; iPhone, iPad and Mac), Performance (app start and network
+timings; iPhone, iPad and Vision Pro) and Remote Config. The repo has a
+placeholder `Callback/GoogleService-Info.plist`, which leaves all of it off
+(Settings > Debug > View debug log says "no Firebase config"). To turn it on,
+add an iOS app with your bundle ID in the Firebase console, download its
+`GoogleService-Info.plist` over the placeholder, and keep it out of commits:
 
 ```bash
 git update-index --skip-worktree Callback/GoogleService-Info.plist
 ```
 
 Release builds upload their symbols to Crashlytics (a build phase in
-`project.yml`).
+`project.yml`). To check crash reports end to end, use Settings > Debug >
+Test crash reporting (not with Xcode's debugger attached), then open the app
+again.
+
+Remote Config parameters:
+
+| Key | Type | Effect |
+| --- | --- | --- |
+| `relay_outage` | Boolean | `true`: an alert when the app opens ("Calls may not ring"), a badge on the Home tab and the same message at the top of Home. Open apps pick up changes within seconds. |
 
 ### Xcode Cloud
 
 The Xcode project isn't in git, so `ci_scripts/ci_post_clone.sh` makes it with
 XcodeGen right after Xcode Cloud clones the repo. To set up a workflow, run
 `xcodegen`, open the project and choose Integrate > Create Workflow with the
-`Callback` scheme. For crash reports, add a secret environment variable
+`Callback` scheme. For Firebase (crash reports, analytics, remote config), add a secret environment variable
 `GOOGLE_SERVICE_INFO_PLIST` to the workflow with the output of:
 
 ```bash

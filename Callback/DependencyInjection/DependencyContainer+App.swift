@@ -63,6 +63,9 @@ extension DependencyContainer {
         resolver.register(CallHistory.self, registration: .singleton) { [unowned resolver] in
             MainActor.assumeIsolated { CallHistory(resolver) }
         }
+        resolver.register(ServiceStatus.self, registration: .singleton) {
+            MainActor.assumeIsolated { ServiceStatus() }
+        }
         resolver.register(AppState.self, registration: .singleton) { [unowned resolver] in
             // Resolved by views, on the main thread.
             MainActor.assumeIsolated { AppState(resolver) }

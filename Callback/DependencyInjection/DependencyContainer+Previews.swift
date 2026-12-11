@@ -9,7 +9,8 @@ extension DependencyContainer {
         microphoneAllowed: Bool = true,
         registrationFails: Bool = false,
         logLines: [String] = InMemoryDebugLog.sampleLines,
-        callHistory: [CallRecord] = CallRecord.previewHistory
+        callHistory: [CallRecord] = CallRecord.previewHistory,
+        relayOutage: Bool = false
     ) -> DependencyContainer {
         let resolver = DependencyContainer.forApp()
         resolver.register(DebugLogging.self, registration: .singleton) {
@@ -44,6 +45,9 @@ extension DependencyContainer {
         }
         resolver.register(CallAudioStore.self, registration: .singleton) {
             InMemoryCallAudioStore()
+        }
+        resolver.register(ServiceStatus.self, registration: .singleton) {
+            MainActor.assumeIsolated { ServiceStatus(relayOutage: relayOutage) }
         }
         return resolver
     }

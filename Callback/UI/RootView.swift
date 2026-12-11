@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     private let resolver: DependencyContainer
     @ObservedObject private var state: AppState
+    @ObservedObject private var status: ServiceStatus
     #if os(macOS)
     private let calls: CallManager
     @Environment(\.openWindow) private var openWindow
@@ -14,6 +15,7 @@ struct RootView: View {
     init(_ resolver: DependencyContainer) {
         self.resolver = resolver
         state = resolver.resolveRequired()
+        status = resolver.resolveRequired()
         #if os(macOS)
         calls = resolver.resolveRequired()
         #endif
@@ -54,6 +56,9 @@ struct RootView: View {
         )) {
             Button("OK") { state.pairingError = nil }
         } message: { Text(state.pairingError ?? "") }
+        .alert(ServiceStatus.outageTitle, isPresented: $status.showOutageAlert) {
+            Button("OK") {}
+        } message: { Text(ServiceStatus.outageMessage) }
     }
 }
 
@@ -63,4 +68,10 @@ struct RootView: View {
 
 #Preview("Signed in") {
     RootView(.forPreview())
+}
+
+#Preview("Relay outage") {
+    let resolver = DependencyContainer.forPreview(relayOutage: true)
+    resolver.resolveRequired(ServiceStatus.self).showOutageAlert = true
+    return RootView(resolver)
 }

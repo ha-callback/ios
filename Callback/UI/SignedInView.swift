@@ -5,12 +5,14 @@ import SwiftUI
 /// over them while a call is on (on the Mac it's a window of its own).
 struct SignedInView: View {
     private let resolver: DependencyContainer
+    @ObservedObject private var status: ServiceStatus
     #if !os(macOS)
     @ObservedObject private var calls: CallManager
     #endif
 
     init(_ resolver: DependencyContainer) {
         self.resolver = resolver
+        status = resolver.resolveRequired()
         #if !os(macOS)
         calls = resolver.resolveRequired()
         #endif
@@ -22,6 +24,7 @@ struct SignedInView: View {
                 HomeView(resolver)
             }
             .tabItem { Label("Home", image: "mdi.home") }
+            .badge(status.relayOutage ? Text("!") : nil)
 
             NavigationStack {
                 CallsView(resolver)
@@ -44,6 +47,10 @@ struct SignedInView: View {
 
 #Preview {
     SignedInView(.forPreview())
+}
+
+#Preview("Relay outage") {
+    SignedInView(.forPreview(relayOutage: true))
 }
 
 #if !os(macOS)

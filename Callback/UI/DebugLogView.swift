@@ -14,6 +14,7 @@ struct DebugView: View {
         Form {
             DebugLogSection(resolver)
             FullLoggingSection(resolver)
+            CrashTestSection()
         }
         .formStyle(.grouped)
         .navigationTitle("Debug")
@@ -85,6 +86,36 @@ struct FullLoggingSection: View {
         } else {
             fullLogging.turnOff()
             log.log("debug", "full logging off")
+        }
+    }
+}
+
+/// "Test crash reporting": crashes the app on purpose, to check that crash
+/// reports reach Firebase Crashlytics.
+struct CrashTestSection: View {
+    @State private var confirming = false
+
+    var body: some View {
+        Section {
+            Button(role: .destructive) {
+                confirming = true
+            } label: {
+                Label("Test crash reporting", image: "mdi.bug")
+            }
+            .disabled(!CrashReporting.isOn)
+            .confirmationDialog("Crash Callback now?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Crash", role: .destructive) {
+                    fatalError("Test crash from Settings > Debug")
+                }
+            } message: {
+                Text("The app closes. Open it again to send the report.")
+            }
+        } header: {
+            Text("Crash reporting")
+        } footer: {
+            Text(CrashReporting.isOn
+                 ? "Reports are sent the next time the app opens and show in Firebase Crashlytics within a few minutes. Crashes while Xcode's debugger is attached aren't reported."
+                 : "Crash reporting is off in this build: it has no Firebase config.")
         }
     }
 }

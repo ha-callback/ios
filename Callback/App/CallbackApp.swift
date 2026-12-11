@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !DependencyContainer.isRunningForPreviews else { return }
         CrashReporting.start(log: resolver.resolveRequired())
+        MainActor.assumeIsolated {
+            RemoteFlags.start(status: resolver.resolveRequired(), log: resolver.resolveRequired())
+        }
         let calls: CallManager = resolver.resolveRequired()
         // Record every call from launch, including ones answered while the
         // app has no window.
@@ -42,6 +45,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         guard !DependencyContainer.isRunningForPreviews else { return true }
         CrashReporting.start(log: resolver.resolveRequired())
+        MainActor.assumeIsolated {
+            RemoteFlags.start(status: resolver.resolveRequired(), log: resolver.resolveRequired())
+        }
         // Record every call from launch, including ones answered from the
         // lock screen while the app has no window.
         _ = resolver.resolveRequired(CallHistory.self)
