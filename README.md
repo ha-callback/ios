@@ -68,7 +68,7 @@ Remote Config parameters:
 
 | Key | Type | Effect |
 | --- | --- | --- |
-| `relay_outage` | Boolean | `true`: an alert when the app opens ("Calls may not ring"), a badge on the Home tab and the same message at the top of Home. Open apps pick up changes within seconds. |
+| `relay_outage` | Boolean | `true`: an alert when the app opens ("Calls may not ring"), a badge on the Homes tab and the same message above the list of homes. Open apps pick up changes within seconds. |
 
 ### Xcode Cloud
 

@@ -27,6 +27,8 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     }
 
     @Published private(set) var activeCaller: String?
+    /// What the call in progress is about, e.g. "Question".
+    @Published private(set) var activeSubject: String?
     /// This phone placed the call in progress (set before activeCaller).
     private(set) var activeCallIsOutgoing = false
     @Published private(set) var transcript: [Line] = []
@@ -55,7 +57,8 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     /// Why "Talk to Home Assistant" couldn't start a call, for an alert.
     @Published var callError: String?
 
-    private let client: HomeAssistantClient
+    private let clients: HomeClients
+    private let sessionStore: SessionStore
     private let settings: DeviceSettings
     private let log: DebugLogging
     private let provider: CXProvider
@@ -66,8 +69,9 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     private var speakerWanted = false
     private var routeObserver: NSObjectProtocol?
 
-    init(client: HomeAssistantClient, settings: DeviceSettings, log: DebugLogging) {
-        self.client = client
+    init(clients: HomeClients, sessions: SessionStore, settings: DeviceSettings, log: DebugLogging) {
+        self.clients = clients
+        self.sessionStore = sessions
         self.settings = settings
         self.log = log
         showsCallsInRecents = settings.showsCallsInRecents
@@ -102,14 +106,20 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     func reportIncomingCall(payload: [AnyHashable: Any], completion: @escaping () -> Void) {
         let callID = payload["call_id"] as? String ?? ""
         let caller = payload["caller"] as? String ?? "Home Assistant"
+        let subject = payload["subject"] as? String
+        let homeID = payload["home_id"] as? String
         let ringTimeout = (payload["ring_timeout"] as? NSNumber)?.doubleValue ?? 30
         log.log("callkit", "VoIP push: call \(callID.prefix(6)) from \(caller), ring \(Int(ringTimeout)) s, " +
-            "active calls=\(sessions.count)")
+            "home \(homeID?.prefix(6) ?? "not named"), active calls=\(sessions.count)")
+        // Which home is calling is worked out while it rings.
+        let client = IncomingCallClient(
+            homeID: homeID, callID: callID, clients: clients, sessions: sessionStore, log: log
+        )
 
         let uuid = UUID()
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: caller)
-        update.localizedCallerName = caller
+        update.localizedCallerName = CallDisplay.name(caller: caller, subject: subject)
         update.hasVideo = false
         update.supportsHolding = false
         update.supportsGrouping = false
@@ -128,11 +138,12 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
                     self.provider.reportCall(with: uuid, endedAt: Date(), reason: .failed)
                 }
                 if !callID.isEmpty {
-                    Task { [client = self.client] in await client.decline(callID: callID, reason: busy ? "busy" : "declined") }
+                    Task { await client.decline(callID: callID, reason: busy ? "busy" : "declined") }
                 }
                 return
             }
-            let session = self.makeSession(uuid: uuid, callID: callID, caller: caller)
+            let session = self.makeSession(uuid: uuid, callID: callID, caller: caller, client: client)
+            session.subject = subject
             self.sessions[uuid] = session
             self.ringTimers[uuid] = Timer.scheduledTimer(withTimeInterval: ringTimeout, repeats: false) { [weak self] _ in
                 self?.missed(uuid)
@@ -143,7 +154,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         }
     }
 
-    private func makeSession(uuid: UUID, callID: String, caller: String) -> CallSession {
+    private func makeSession(uuid: UUID, callID: String, caller: String, client: HomeAssistantClient) -> CallSession {
         let session = CallSession(uuid: uuid, callID: callID, caller: caller, client: client, log: log)
         session.onRemoteEnd = { [weak self] reason in
             self?.provider.reportCall(with: uuid, endedAt: Date(), reason: reason.callKit)
@@ -152,8 +163,15 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         session.onTranscript = { [weak self] role, text in
             self?.transcript.append(Line(role: role, text: text))
         }
-        session.onCallInfo = { [weak self] info in
+        session.onCallInfo = { [weak self, weak session] info in
             self?.callInfo = info
+            // An older relay drops the subject from the push; show it now.
+            guard let self, let session, session.subject == nil, let subject = info.subject else { return }
+            session.subject = subject
+            if activeCaller != nil { activeSubject = subject }
+            let update = CXCallUpdate()
+            update.localizedCallerName = CallDisplay.name(caller: session.caller, subject: subject)
+            provider.reportCall(with: uuid, updated: update)
         }
         session.onLineAudio = { [weak self] index, audio in
             self?.lineAudio[index] = audio
@@ -175,27 +193,28 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
     /// Call Home Assistant: an open conversation with the phone's assistant.
     /// Uses a CallKit outgoing call, so the system call screen, speaker,
     /// mute and Bluetooth all work as for a phone call.
-    func startCallToHomeAssistant() {
+    func startCallToHomeAssistant(_ home: Home) {
         guard sessions.isEmpty else { return }
-        log.log("callkit", "Talk to Home Assistant: starting outgoing call")
+        log.log("callkit", "Talk to Home Assistant: starting outgoing call to \(home.session.baseURL.host() ?? "?")")
+        let client = clients.client(for: home.id)
         Task { @MainActor in
             let uuid = UUID()
             do {
                 let callID = try await client.startCall()
-                let session = makeSession(uuid: uuid, callID: callID, caller: "Home Assistant")
+                let session = makeSession(uuid: uuid, callID: callID, caller: home.title, client: client)
                 session.onConnected = { [weak self] in
                     self?.connectedAt = Date()
                     self?.provider.reportOutgoingCall(with: uuid, connectedAt: Date())
                 }
                 sessions[uuid] = session
-                let handle = CXHandle(type: .generic, value: "Home Assistant")
+                let handle = CXHandle(type: .generic, value: home.title)
                 let action = CXStartCallAction(call: uuid, handle: handle)
                 try await controller.request(CXTransaction(action: action))
             } catch {
                 log.log("callkit", "outgoing call failed: \(error.localizedDescription)")
                 sessions[uuid]?.hangUp()
                 cleanUp(uuid)
-                callError = "Couldn't call Home Assistant: \(error.localizedDescription)"
+                callError = "Couldn't call \(home.title): \(error.localizedDescription)"
             }
         }
     }
@@ -205,7 +224,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         session.log("not answered in time (missed)")
         provider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
         session.decline(reason: "missed")
-        Task { await client.decline(callID: session.callID, reason: "missed") }
+        Task { await session.client.decline(callID: session.callID, reason: "missed") }
         cleanUp(uuid)
     }
 
@@ -214,6 +233,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         sessions.removeValue(forKey: uuid)
         if sessions.isEmpty {
             activeCaller = nil
+            activeSubject = nil
             activity = .idle
             speech = nil
             connectedAt = nil
@@ -233,6 +253,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         muted = false
         speakerWanted = false
         activeCallIsOutgoing = outgoing
+        activeSubject = session.subject
         activeCaller = session.caller
     }
 
@@ -337,7 +358,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
             } else {
                 // Over the socket if connected, and over HTTP in case it isn't.
                 session.decline()
-                Task { await client.decline(callID: session.callID, reason: "declined") }
+                Task { await session.client.decline(callID: session.callID, reason: "declined") }
             }
         }
         cleanUp(action.callUUID)
@@ -379,10 +400,11 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
 #if !os(macOS)
 extension CallManager {
     /// Show a call in SwiftUI previews, without CallKit or Home Assistant.
-    func showForPreview(caller: String?, transcript: [Line] = [], info: CallInfo? = nil,
+    func showForPreview(caller: String?, subject: String? = nil, transcript: [Line] = [], info: CallInfo? = nil,
                         connectedAt: Date? = nil, muted: Bool = false, speakerOn: Bool = false,
                         activity: CallActivity = .idle, speech: SpeechProgress? = nil) {
         activeCaller = caller
+        activeSubject = subject
         self.activity = activity
         self.speech = speech
         self.transcript = transcript

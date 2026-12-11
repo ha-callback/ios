@@ -48,6 +48,11 @@ struct InCallView: View {
             Text(calls.activeCaller ?? "Home Assistant")
                 .font(.title.bold())
                 .foregroundStyle(.white)
+            if let subject = calls.activeSubject {
+                Text(subject)
+                    .font(.headline)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
             status
                 .font(.title3.monospacedDigit())
                 .foregroundStyle(.secondary)

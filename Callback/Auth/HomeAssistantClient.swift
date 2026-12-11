@@ -5,12 +5,14 @@ import AppKit
 import UIKit
 #endif
 
-/// Calls to the Callback integration's HTTP API.
+/// Calls to one home's Callback integration (its HTTP API).
 protocol HomeAssistantClient: Sendable {
-    /// Add or update this device in Home Assistant, with its push token.
-    /// Add or update this device in Home Assistant. A push relay that can't
-    /// be reached doesn't stop it: the device is added without push details.
+    /// Add or update this device in Home Assistant, with its push token. A
+    /// push relay that can't be reached doesn't stop it: the device is added
+    /// without push details.
     func register(voipToken: String?) async throws -> DeviceRegistration
+    /// Rename this device, or change its assist satellite's entity id.
+    func update(name: String?, entityID: String?) async throws -> DeviceUpdate
     func unregister() async
     /// Start a call to Home Assistant from the app; returns the call id.
     func startCall() async throws -> String
@@ -19,6 +21,13 @@ protocol HomeAssistantClient: Sendable {
     /// Absolute URL for a path Home Assistant sent us (e.g. a media URL),
     /// and the access token to fetch it with.
     func resolve(_ path: String) async throws -> (URL, String)
+    /// This home is placing `callID` (for a push that doesn't say which home).
+    func hasCall(_ callID: String) async -> Bool
+}
+
+/// Hands out a client for each home.
+protocol HomeClients: Sendable {
+    func client(for homeID: String) -> HomeAssistantClient
 }
 
 /// How a registration went.
@@ -30,19 +39,45 @@ struct DeviceRegistration: Equatable {
     /// This phone's assist satellite entity in Home Assistant (what actions
     /// target), once Home Assistant has added it.
     var entityID: String?
+    /// Home Assistant's instance id (integration 0.17+).
+    var homeID: String?
+    /// The home's name (integration 0.17+).
+    var homeName: String?
+    /// Who this device is signed in as (integration 0.17+).
+    var userName: String?
+}
+
+/// The device after a rename.
+struct DeviceUpdate: Equatable {
+    var name: String
+    var entityID: String?
+}
+
+struct LiveHomeClients: HomeClients {
+    let sessions: SessionStore
+    let relay: RelayService
+
+    func client(for homeID: String) -> HomeAssistantClient {
+        LiveHomeAssistantClient(homeID: homeID, sessions: sessions, relay: relay)
+    }
 }
 
 struct LiveHomeAssistantClient: HomeAssistantClient {
+    let homeID: String
     let sessions: SessionStore
     let relay: RelayService
-    let settings: DeviceSettings
+
+    private func session() async throws -> HASession {
+        try await sessions.validSession(for: homeID)
+    }
 
     func register(voipToken: String?) async throws -> DeviceRegistration {
-        let s = try await sessions.validSession()
+        let s = try await session()
+        let deviceName = await sessions.homes.first { $0.id == homeID }?.deviceName ?? DeviceInfo.defaultDeviceName
         var result = DeviceRegistration()
         var body: [String: Any] = [
             "device_id": DeviceInfo.deviceID,
-            "name": settings.deviceName,
+            "name": deviceName,
             "platform": PushManager.platform,
             "manufacturer": "Apple",
             "model": DeviceInfo.deviceType,
@@ -51,8 +86,12 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
             "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
             "sandbox": APSEnvironment.isSandbox,
         ]
+        let info = await homeInfo(s)
+        result.homeID = info?["home_id"] as? String
+        result.homeName = info?["home_name"] as? String
+        result.userName = info?["user_name"] as? String
         if let voipToken {
-            if let relayURL = await relayURL(s) {
+            if let relayURL = Self.relayURL(info) {
                 // Home Assistant rings us through the relay.
                 result.relayURL = relayURL
                 do {
@@ -80,19 +119,44 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
         return result
     }
 
-    /// The relay Home Assistant wants us to use; it only sends one when it
-    /// can't push to us directly. Nil if it couldn't be asked.
-    private func relayURL(_ s: HASession) async -> URL? {
-        let reply = try? await HTTP.send(
+    /// What `GET /api/callback/devices` says about this home: its id, name,
+    /// who we're signed in as and the relay to use. Nil if it couldn't be asked.
+    private func homeInfo(_ s: HASession) async -> [String: Any]? {
+        try? await HTTP.send(
             s.baseURL.appending(path: "api/callback/devices"), method: "GET", bearer: s.accessToken
         ) as? [String: Any]
-        guard let text = reply?["relay_url"] as? String, let url = URL(string: text),
+    }
+
+    /// The relay Home Assistant wants us to use; it only sends one when it
+    /// can't push to us directly.
+    private static func relayURL(_ info: [String: Any]?) -> URL? {
+        guard let text = info?["relay_url"] as? String, let url = URL(string: text),
               url.scheme == "https" else { return nil }
         return url
     }
 
+    func update(name: String?, entityID: String?) async throws -> DeviceUpdate {
+        let s = try await session()
+        var body: [String: Any] = [:]
+        if let name { body["name"] = name }
+        if let entityID { body["entity_id"] = entityID }
+        do {
+            let reply = try await HTTP.send(
+                s.baseURL.appending(path: "api/callback/devices/\(DeviceInfo.deviceID)"),
+                method: "PATCH", json: body, bearer: s.accessToken
+            ) as? [String: Any]
+            return DeviceUpdate(
+                name: reply?["name"] as? String ?? name ?? "",
+                entityID: reply?["entity_id"] as? String
+            )
+        } catch let error as HTTPError where error.status == 405 {
+            throw HTTPError(status: 405, message:
+                "update the Callback integration in Home Assistant (0.17.0 or newer) to change this here")
+        }
+    }
+
     func unregister() async {
-        guard let s = try? await sessions.validSession() else { return }
+        guard let s = try? await session() else { return }
         _ = try? await HTTP.send(
             s.baseURL.appending(path: "api/callback/devices/\(DeviceInfo.deviceID)"),
             method: "DELETE", bearer: s.accessToken
@@ -100,7 +164,7 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
     }
 
     func startCall() async throws -> String {
-        let s = try await sessions.validSession()
+        let s = try await session()
         do {
             let result = try await HTTP.send(
                 s.baseURL.appending(path: "api/callback/calls"),
@@ -120,7 +184,7 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
     }
 
     func decline(callID: String, reason: String) async {
-        guard let s = try? await sessions.validSession() else { return }
+        guard let s = try? await session() else { return }
         var comps = URLComponents(
             url: s.baseURL.appending(path: "api/callback/calls/\(callID)/decline"),
             resolvingAgainstBaseURL: false
@@ -130,7 +194,7 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
     }
 
     func callSocketRequest(callID: String) async throws -> URLRequest {
-        let s = try await sessions.validSession()
+        let s = try await session()
         var comps = URLComponents(
             url: s.baseURL.appending(path: "api/callback/calls/\(callID)/ws"),
             resolvingAgainstBaseURL: false
@@ -142,15 +206,89 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
     }
 
     func resolve(_ path: String) async throws -> (URL, String) {
-        let s = try await sessions.validSession()
+        let s = try await session()
         if let url = URL(string: path), url.scheme != nil { return (url, s.accessToken) }
         return (URL(string: path, relativeTo: s.baseURL)!.absoluteURL, s.accessToken)
+    }
+
+    func hasCall(_ callID: String) async -> Bool {
+        // A plain GET of the call's socket: Home Assistant answers 404 for a
+        // call it doesn't have, and refuses the non-WebSocket request otherwise.
+        guard let s = try? await session() else { return false }
+        var request = URLRequest(
+            url: s.baseURL.appending(path: "api/callback/calls/\(callID)/ws"), timeoutInterval: 5
+        )
+        request.setValue("Bearer \(s.accessToken)", forHTTPHeaderField: "Authorization")
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let status = (response as? HTTPURLResponse)?.statusCode else { return false }
+        return status != 404 && status != 401 && status != 403
+    }
+}
+
+/// The client for an incoming call, which finds its home first: the one
+/// whose Home Assistant id the push names, the only home, or (for a push
+/// from an older relay without `home_id`) the home that has the call.
+final class IncomingCallClient: HomeAssistantClient, @unchecked Sendable {
+    private let found: Task<HomeAssistantClient?, Never>
+
+    init(homeID: String?, callID: String, clients: HomeClients, sessions: SessionStore, log: DebugLogging) {
+        found = Task {
+            let homes = await sessions.homes
+            if let homeID, let home = homes.first(where: { $0.homeID == homeID }) {
+                return clients.client(for: home.id)
+            }
+            if homes.count == 1, let home = homes.first {
+                return clients.client(for: home.id)
+            }
+            log.log("callkit", "push for \(homeID == nil ? "an unnamed home" : "an unknown home"); " +
+                "asking \(homes.count) homes which one is calling")
+            return await withTaskGroup(of: HomeAssistantClient?.self) { group in
+                for home in homes {
+                    let client = clients.client(for: home.id)
+                    group.addTask { await client.hasCall(callID) ? client : nil }
+                }
+                for await client in group where client != nil {
+                    group.cancelAll()
+                    return client
+                }
+                return nil
+            }
+        }
+    }
+
+    private func resolved() async throws -> HomeAssistantClient {
+        guard let client = await found.value else {
+            throw HTTPError(status: 404, message: "None of the homes on this device placed this call")
+        }
+        return client
+    }
+
+    func register(voipToken: String?) async throws -> DeviceRegistration {
+        try await resolved().register(voipToken: voipToken)
+    }
+    func update(name: String?, entityID: String?) async throws -> DeviceUpdate {
+        try await resolved().update(name: name, entityID: entityID)
+    }
+    func unregister() async {
+        if let client = try? await resolved() { await client.unregister() }
+    }
+    func startCall() async throws -> String { try await resolved().startCall() }
+    func decline(callID: String, reason: String) async {
+        if let client = try? await resolved() { await client.decline(callID: callID, reason: reason) }
+    }
+    func callSocketRequest(callID: String) async throws -> URLRequest {
+        try await resolved().callSocketRequest(callID: callID)
+    }
+    func resolve(_ path: String) async throws -> (URL, String) { try await resolved().resolve(path) }
+    func hasCall(_ callID: String) async -> Bool {
+        guard let client = try? await resolved() else { return false }
+        return await client.hasCall(callID)
     }
 }
 
 /// Settings the user can change about this device.
 protocol DeviceSettings: AnyObject, Sendable {
-    /// The device's name in Home Assistant.
+    /// This device's name for homes added from now on (each home keeps its own).
     var deviceName: String { get set }
     /// Whether calls with Home Assistant show in the Phone app's Recents.
     var showsCallsInRecents: Bool { get set }

@@ -10,7 +10,8 @@ extension DependencyContainer {
         registrationFails: Bool = false,
         logLines: [String] = InMemoryDebugLog.sampleLines,
         callHistory: [CallRecord] = CallRecord.previewHistory,
-        relayOutage: Bool = false
+        relayOutage: Bool = false,
+        homes: [Home] = [.preview]
     ) -> DependencyContainer {
         let resolver = DependencyContainer.forApp()
         resolver.register(DebugLogging.self, registration: .singleton) {
@@ -20,7 +21,7 @@ extension DependencyContainer {
             StubLoginService()
         }
         resolver.register(SessionStore.self, registration: .singleton) {
-            InMemorySessionStore(session: signedIn ? .preview : nil)
+            InMemorySessionStore(homes: signedIn ? homes : [])
         }
         resolver.register(RelayService.self, registration: .singleton) {
             RelayClient()
@@ -31,8 +32,8 @@ extension DependencyContainer {
         resolver.register(MicrophonePermission.self, registration: .singleton) {
             FixedMicrophonePermission(isGranted: microphoneAllowed)
         }
-        resolver.register(HomeAssistantClient.self, registration: .singleton) {
-            StubHomeAssistantClient(registrationFails: registrationFails)
+        resolver.register(HomeClients.self, registration: .singleton) {
+            StubHomeClients(registrationFails: registrationFails)
         }
         resolver.register(NetworkMonitor.self, registration: .singleton) {
             StubNetworkMonitor()

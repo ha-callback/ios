@@ -124,11 +124,20 @@ Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
                     RemoteFlags (Remote Config, real-time updates) ->
                     ServiceStatus: `relay_outage` (Boolean, set in the
                     Firebase console) shows an alert on launch, a "!" badge
-                    on the Home tab and a banner at the top of Home.
+                    on the Homes tab and a banner above the list of homes.
                     Settings > Debug > "Test crash reporting" crashes on
                     purpose to check Crashlytics.
 Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth + QR pairing),
-                    RelayClient, TokenStore, Keychain, HTTP
+                    RelayClient, HomeStore (SessionStore: [Home] in the keychain
+                    under "homes"; a single "session" from before homes is moved
+                    into the first home), Keychain, HTTP. Each Home has the HA
+                    session, Home Assistant's instance id (`homeID`, pushes carry
+                    it as `home_id`), its name, this device's name and entity id
+                    there, and the user signed in as. HomeClients hands out a
+                    LiveHomeAssistantClient per home; IncomingCallClient finds an
+                    incoming call's home by `home_id`, the only home, or by asking
+                    each home (`hasCall`: a plain GET of the call's socket, 404 =
+                    not this home) for pushes from relays that drop `home_id`.
                     Registration asks HA (GET /api/callback/devices) for
                     `relay_url`; HA only sends it when it has no APNs key of
                     its own. A relay that fails doesn't stop registration:
@@ -159,7 +168,9 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
 Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
                     LoginView + LoginViewModel (iPhone/iPad: scan QR or log in with HA; Mac and
                     Vision Pro: log in with HA only),
-                    HomeView ("Call home": a green button centred on the screen),
+                    CallView (the Call tab: a menu to pick the home to call, remembered as
+                    AppState.selectedHomeID in UserDefaults, then "Call home": a green
+                    button centred on the screen),
                     CallsView (the Calls tab: call history, each row with an incoming
                     (Home Assistant blue, Color.homeAssistantBlue in UI/Colors.swift) or
                     outgoing (green) icon from CallRecord.isOutgoing: `outgoing`, set from
@@ -182,10 +193,14 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     overrideOutputAudioPort, applied at didActivate if chosen
                     earlier and kept in sync from route changes; closes when
                     the call ends),
-                    SettingsView ("This device" card with name, "Show calls in
-                    Recents" switch (iOS/visionOS, default on) +
-                    satellite entity ID from registration, then server/status card, sign out; trailing Debug button → DebugView with
-                    view/share debug log and a Full logging section), QRScannerSheet,
+                    HomesView (the Homes tab: the outage banner, then the list of
+                    homes; "+" opens LoginView in a sheet, which closes once a home is
+                    added; the leading gear opens AppSettingsView: Recents switch
+                    (iOS/visionOS), Save call audio, microphone, Debug -> DebugView with
+                    view/share debug log, Full logging and Test crash reporting),
+                    HomeDetailView (one home: device name and entity ID, saved on
+                    return via PATCH /api/callback/devices/{id}; server, connection,
+                    signed in as, status + Retry; sign out of that home), QRScannerSheet,
                     MacCallView (the Mac's call window: InCallView at 380×640, with
                     Answer/Decline while ringing; floats above other windows via the
                     NSWindow level, since SwiftUI's windowLevel needs macOS 15; macOS
@@ -238,7 +253,7 @@ calling), white on `#03A9F4` (Home Assistant blue).
 Dependency injection follows apple-nope, with
 [SwiftDependencyInjection](https://github.com/squeaky-nose/SwiftDependencyInjection):
 services are protocols registered in `DependencyContainer.forApp()`; views
-take the container (`HomeView(resolver)`) and resolve what they use; objects
+take the container (`CallView(resolver)`) and resolve what they use; objects
 take dependencies in `init` plus a convenience `init(_ resolver:)`. Previews
 use `.forPreview()`, which swaps in the in-memory services. `AppState` and
 `CallManager` are container singletons. `DebugLog.shared` remains only for

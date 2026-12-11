@@ -23,7 +23,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if state.session == nil {
+            if !state.isSignedIn {
                 NavigationStack { LoginView(resolver) }
             } else {
                 SignedInView(resolver)

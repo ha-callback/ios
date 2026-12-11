@@ -13,7 +13,10 @@ extension DependencyContainer {
             LoginAPI()
         }
         resolver.register(SessionStore.self, registration: .singleton) { [unowned resolver] in
-            TokenStore(login: resolver.resolveRequired())
+            HomeStore(
+                login: resolver.resolveRequired(),
+                legacyDeviceName: resolver.resolveRequired(DeviceSettings.self).deviceName
+            )
         }
         resolver.register(RelayService.self, registration: .singleton) {
             RelayClient()
@@ -27,20 +30,19 @@ extension DependencyContainer {
         resolver.register(NetworkMonitor.self, registration: .singleton) {
             PathNetworkMonitor()
         }
-        resolver.register(HomeAssistantClient.self, registration: .singleton) { [unowned resolver] in
-            LiveHomeAssistantClient(
-                sessions: resolver.resolveRequired(),
-                relay: resolver.resolveRequired(),
-                settings: resolver.resolveRequired()
-            )
+        resolver.register(HomeClients.self, registration: .singleton) { [unowned resolver] in
+            LiveHomeClients(sessions: resolver.resolveRequired(), relay: resolver.resolveRequired())
         }
         resolver.register(CallManager.self, registration: .singleton) { [unowned resolver] in
             #if os(macOS)
-            CallManager(client: resolver.resolveRequired(), log: resolver.resolveRequired())
+            CallManager(
+                clients: resolver.resolveRequired(), sessions: resolver.resolveRequired(),
+                log: resolver.resolveRequired()
+            )
             #else
             CallManager(
-                client: resolver.resolveRequired(), settings: resolver.resolveRequired(),
-                log: resolver.resolveRequired()
+                clients: resolver.resolveRequired(), sessions: resolver.resolveRequired(),
+                settings: resolver.resolveRequired(), log: resolver.resolveRequired()
             )
             #endif
         }

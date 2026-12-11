@@ -1,19 +1,25 @@
 import Foundation
 import SwiftDependencyInjection
 
-@MainActor
-final class AppState: ObservableObject {
-    @Published private(set) var session: HASession?
-    @Published private(set) var registration: String = "Not registered"
+/// How a home's registration went, for Homes.
+struct HomeStatus: Equatable {
+    var text = "Not registered"
     /// The last registration failed, or registered without push because the
     /// relay didn't answer. Shows "Retry" and registers again when the
     /// network comes back.
-    @Published private(set) var registrationFailed = false
-    /// This phone's satellite entity in Home Assistant, e.g.
-    /// "assist_satellite.iphone_15_pro"; nil until registered.
-    @Published private(set) var entityID: String?
-    @Published var deviceName: String {
-        didSet { settings.deviceName = deviceName }
+    var failed = false
+    /// The push relay Home Assistant asked for at the last registration.
+    var relayHost: String?
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    /// The homes this device is signed in to, in the order they were added.
+    @Published private(set) var homes: [Home] = []
+    @Published private(set) var statuses: [String: HomeStatus] = [:]
+    /// The home the Call tab calls; remembered.
+    @Published var selectedHomeID: String? {
+        didSet { UserDefaults.standard.set(selectedHomeID, forKey: Self.selectedHomeKey) }
     }
     @Published private(set) var microphoneAllowed: Bool
     /// A pairing request is running (QR code, pasted link or Camera app).
@@ -21,9 +27,11 @@ final class AppState: ObservableObject {
     /// Why the last pairing attempt failed, for an alert.
     @Published var pairingError: String?
 
+    private static let selectedHomeKey = "selected_home_id"
+
     private let sessions: SessionStore
     private let login: LoginService
-    private let client: HomeAssistantClient
+    private let clients: HomeClients
     private let relay: RelayService
     private let push: PushTokenProvider
     private let settings: DeviceSettings
@@ -31,13 +39,11 @@ final class AppState: ObservableObject {
     private let history: CallHistory
     private let network: NetworkMonitor
     let log: DebugLogging
-    /// The push relay Home Assistant asked for at the last registration.
-    private var relayHost: String?
 
     init(
         sessions: SessionStore,
         login: LoginService,
-        client: HomeAssistantClient,
+        clients: HomeClients,
         relay: RelayService,
         push: PushTokenProvider,
         settings: DeviceSettings,
@@ -48,7 +54,7 @@ final class AppState: ObservableObject {
     ) {
         self.sessions = sessions
         self.login = login
-        self.client = client
+        self.clients = clients
         self.relay = relay
         self.push = push
         self.settings = settings
@@ -56,14 +62,14 @@ final class AppState: ObservableObject {
         self.history = history
         self.network = network
         self.log = log
-        deviceName = settings.deviceName
         microphoneAllowed = microphone.isGranted
-        Task { session = await sessions.current; await register() }
+        selectedHomeID = UserDefaults.standard.string(forKey: Self.selectedHomeKey)
+        Task { await reloadHomes(); await register() }
         push.onTokenChange = { [weak self] _ in
             Task { await self?.register() }
         }
         network.onReconnect = { [weak self] in
-            guard let self, registrationFailed, session != nil else { return }
+            guard let self, statuses.values.contains(where: \.failed) else { return }
             log.log("app", "network is back; registering again")
             Task { await self.register() }
         }
@@ -73,7 +79,7 @@ final class AppState: ObservableObject {
         self.init(
             sessions: resolver.resolveRequired(),
             login: resolver.resolveRequired(),
-            client: resolver.resolveRequired(),
+            clients: resolver.resolveRequired(),
             relay: resolver.resolveRequired(),
             push: resolver.resolveRequired(),
             settings: resolver.resolveRequired(),
@@ -82,6 +88,23 @@ final class AppState: ObservableObject {
             network: resolver.resolveRequired(),
             log: resolver.resolveRequired()
         )
+    }
+
+    /// Signed in to at least one home.
+    var isSignedIn: Bool { !homes.isEmpty }
+
+    /// The home the Call tab calls: the one picked, else the first.
+    var selectedHome: Home? {
+        homes.first { $0.id == selectedHomeID } ?? homes.first
+    }
+
+    func status(of home: Home) -> HomeStatus {
+        statuses[home.id] ?? HomeStatus()
+    }
+
+    private func reloadHomes() async {
+        homes = await sessions.homes
+        statuses = statuses.filter { id, _ in homes.contains { $0.id == id } }
     }
 
     /// Sign in on Home Assistant's own login page (see OAuthRequest).
@@ -112,10 +135,12 @@ final class AppState: ObservableObject {
     }
 
     func signedIn(_ new: HASession) async {
-        await sessions.set(new)
-        session = new
+        let home = await sessions.add(new, deviceName: settings.deviceName)
+        await reloadHomes()
+        // The first home is the one to call; later ones keep the choice.
+        if !homes.contains(where: { $0.id == selectedHomeID }) { selectedHomeID = home.id }
         await requestMicrophone()
-        await register()
+        await register(home.id)
     }
 
     nonisolated static let notAPairingCode =
@@ -165,64 +190,130 @@ final class AppState: ObservableObject {
         return error.localizedDescription
     }
 
+    /// Register with every home.
     func register() async {
-        guard await sessions.current != nil else {
-            session = nil
-            return
-        }
+        await reloadHomes()
+        for home in homes { await register(home.id) }
+    }
+
+    /// Register with one home: keeps the push token, device name and app
+    /// version up to date there, and learns the home's name and id.
+    func register(_ homeID: String) async {
+        guard var home = await sessions.homes.first(where: { $0.id == homeID }) else { return }
         let token = push.token
+        var status = HomeStatus()
         do {
-            let result = try await client.register(voipToken: token)
-            relayHost = result.relayURL?.host()
-            entityID = result.entityID
-            registrationFailed = result.relayError != nil
+            let result = try await clients.client(for: homeID).register(voipToken: token)
+            status.relayHost = result.relayURL?.host()
+            status.failed = result.relayError != nil
+            home.entityID = result.entityID
+            home.homeID = result.homeID ?? home.homeID
+            home.name = result.homeName ?? home.name
+            home.userName = result.userName ?? home.userName
+            await sessions.update(home)
             if token == nil {
-                registration = "Registered, waiting for push token"
+                status.text = "Registered, waiting for push token"
             } else if let relayError = result.relayError {
-                registration = "Registered, but calls can't reach this phone yet: the push relay " +
-                    "(\(relayHost ?? "unknown")) didn't answer. \(relayError)"
+                status.text = "Registered, but calls can't reach this device yet: the push relay " +
+                    "(\(status.relayHost ?? "unknown")) didn't answer. \(relayError)"
             } else {
-                registration = "Ready to receive calls"
+                status.text = "Ready to receive calls"
             }
+            await removeDuplicates(of: home)
         } catch AuthError.signedOut {
-            session = nil
+            status.text = "Signed out"
         } catch let error as HTTPError where error.status == 404 {
-            registrationFailed = true
-            registration = "Install the Callback integration in Home Assistant"
+            status.failed = true
+            status.text = "Install the Callback integration in Home Assistant"
         } catch {
-            registrationFailed = true
-            registration = "Registration failed: \(error.localizedDescription)"
+            status.failed = true
+            status.text = "Registration failed: \(error.localizedDescription)"
         }
-        log.log("app", "registration: \(registration)")
+        statuses[homeID] = status
+        await reloadHomes()
+        log.log("app", "registration with \(home.session.baseURL.host() ?? "?"): \(status.text)")
+    }
+
+    /// The same Home Assistant added twice (e.g. its local and remote
+    /// address): keep the newest sign-in.
+    private func removeDuplicates(of home: Home) async {
+        guard let homeID = home.homeID else { return }
+        for other in await sessions.homes where other.id != home.id && other.homeID == homeID {
+            log.log("app", "\(other.session.baseURL.host() ?? "?") is the same home; removing it")
+            await sessions.remove(other.id)
+            if selectedHomeID == other.id { selectedHomeID = home.id }
+        }
+    }
+
+    /// Rename this device in a home. Returns an error message, or nil.
+    func rename(_ homeID: String, to name: String) async -> String? {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, var home = homes.first(where: { $0.id == homeID }) else { return nil }
+        home.deviceName = name
+        await sessions.update(home)
+        await reloadHomes()
+        do {
+            _ = try await clients.client(for: homeID).update(name: name, entityID: nil)
+        } catch {
+            // Saved here; the next registration sends it.
+            log.log("app", "rename failed: \(error.localizedDescription)")
+        }
+        return nil
+    }
+
+    /// Change this device's entity id in a home. Returns an error message, or nil.
+    func setEntityID(_ homeID: String, to entityID: String) async -> String? {
+        let entityID = entityID.trimmingCharacters(in: .whitespaces).lowercased()
+        guard var home = homes.first(where: { $0.id == homeID }), entityID != home.entityID else { return nil }
+        guard entityID.hasPrefix("assist_satellite."), entityID.count > "assist_satellite.".count else {
+            return "The entity ID must start with assist_satellite., e.g. assist_satellite.kitchen_ipad"
+        }
+        do {
+            let result = try await clients.client(for: homeID).update(name: nil, entityID: entityID)
+            home.entityID = result.entityID
+            await sessions.update(home)
+            await reloadHomes()
+            return nil
+        } catch let error as HTTPError {
+            return error.message
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     func requestMicrophone() async {
         microphoneAllowed = await microphone.request()
     }
 
-    func signOut() async {
-        await client.unregister()
-        let current = await sessions.current
-        if let current { await login.revoke(current) }
-        await sessions.set(nil)
-        relay.clearCache()
-        // The calls belong to the account that's leaving.
-        history.clear()
-        session = nil
-        registration = "Not registered"
-        registrationFailed = false
-        entityID = nil
+    /// Sign out of one home: it can no longer call this device.
+    func remove(_ homeID: String) async {
+        guard let home = homes.first(where: { $0.id == homeID }) else { return }
+        await clients.client(for: homeID).unregister()
+        await login.revoke(home.session)
+        await sessions.remove(homeID)
+        statuses[homeID] = nil
+        await reloadHomes()
+        if selectedHomeID == homeID { selectedHomeID = homes.first?.id }
+        if homes.isEmpty {
+            relay.clearCache()
+            // The calls belong to the accounts that left.
+            history.clear()
+        }
     }
 
     /// Context for whoever reads a shared debug log (no secrets).
     var debugLogHeader: [String: String] {
-        [
+        var header = [
             "Device": DeviceInfo.deviceDescription,
-            "Server": session?.baseURL.host() ?? "not signed in",
-            "Registration": registration,
             "Push token": push.token == nil ? "none" : "received",
             "APNs environment": APSEnvironment.isSandbox ? "sandbox" : "production",
-            "Relay": relayHost ?? "none (direct push)",
+            "Homes": homes.isEmpty ? "none" : "\(homes.count)",
         ]
+        for (index, home) in homes.enumerated() {
+            let status = status(of: home)
+            header["Home \(index + 1)"] = "\(home.session.baseURL.host() ?? "?"): \(status.text); " +
+                "relay \(status.relayHost ?? "none (direct push)")"
+        }
+        return header
     }
 }

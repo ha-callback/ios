@@ -1,23 +1,21 @@
 import SwiftDependencyInjection
 import SwiftUI
 
-/// The Home tab: one big button to call Home Assistant (or hang up).
-struct HomeView: View {
+/// The Call tab: pick a home, then one big button to call it (or hang up).
+struct CallView: View {
     @ObservedObject private var state: AppState
     @ObservedObject private var calls: CallManager
-    @ObservedObject private var status: ServiceStatus
 
     init(_ resolver: DependencyContainer) {
         state = resolver.resolveRequired()
         calls = resolver.resolveRequired()
-        status = resolver.resolveRequired()
     }
 
     var body: some View {
         GeometryReader { screen in
             ScrollView {
                 VStack(spacing: 32) {
-                    if status.relayOutage { OutageBanner() }
+                    homePicker
                     callButton
                     Text(caption)
                         .font(.callout)
@@ -39,14 +37,34 @@ struct HomeView: View {
 
     private var onCall: Bool { calls.activeCaller != nil }
 
+    /// Which home to call; the choice is remembered.
+    @ViewBuilder
+    private var homePicker: some View {
+        if state.homes.count > 1 {
+            Picker("Home", selection: Binding(
+                get: { state.selectedHome?.id ?? "" }, set: { state.selectedHomeID = $0 }
+            )) {
+                ForEach(state.homes) { home in
+                    Text(home.title).tag(home.id)
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(onCall)
+        } else if let home = state.selectedHome {
+            Label(home.title, image: "mdi.home")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private var callButton: some View {
         Button {
             if onCall {
                 calls.endActiveCall()
-            } else {
+            } else if let home = state.selectedHome {
                 Task {
                     if !state.microphoneAllowed { await state.requestMicrophone() }
-                    calls.startCallToHomeAssistant()
+                    calls.startCallToHomeAssistant(home)
                 }
             }
         } label: {
@@ -63,7 +81,7 @@ struct HomeView: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(onCall ? "Hang up" : "Call home")
+        .accessibilityLabel(onCall ? "Hang up" : "Call \(state.selectedHome?.title ?? "home")")
         .animation(.default, value: onCall)
     }
 
@@ -75,7 +93,7 @@ struct HomeView: View {
     }
 }
 
-/// The relay outage message, at the top of Home.
+/// The relay outage message, above the list of homes.
 struct OutageBanner: View {
     var body: some View {
         Label {
@@ -87,29 +105,29 @@ struct OutageBanner: View {
             Image("mdi.alert")
                 .foregroundStyle(.orange)
         }
-        .frame(maxWidth: 360, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
     }
 }
 
-#Preview("Relay outage") {
+#Preview("Call") {
     NavigationStack {
-        HomeView(.forPreview(relayOutage: true))
+        CallView(.forPreview())
     }
 }
 
-#Preview("Home") {
+#Preview("Two homes") {
     NavigationStack {
-        HomeView(.forPreview())
+        CallView(.forPreview(homes: [.preview, .previewBeach]))
     }
 }
 
 #Preview("On a call") {
     let resolver = DependencyContainer.forPreview()
-    resolver.resolveRequired(CallManager.self).showForPreview(caller: "Home Assistant")
+    resolver.resolveRequired(CallManager.self).showForPreview(caller: "Sunny Villa")
     return NavigationStack {
-        HomeView(resolver)
+        CallView(resolver)
     }
 }

@@ -45,7 +45,10 @@ struct SpeechProgress: Equatable {
 final class CallSession: NSObject, URLSessionWebSocketDelegate {
     let uuid: UUID
     let callID: String
+    /// The home's name.
     let caller: String
+    /// What the call is about (from the push, or Home Assistant's call info).
+    var subject: String?
 
     /// Home Assistant ended the call (or it failed). Report it to CallKit.
     var onRemoteEnd: ((CallEndReason) -> Void)?
@@ -65,7 +68,8 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     private(set) var answered = false
     var muted = false
 
-    private let client: HomeAssistantClient
+    /// The home this call is with.
+    let client: HomeAssistantClient
     private let debugLog: DebugLogging
     private let audio = CallAudio()
     private var urlSession: URLSession?

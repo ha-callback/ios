@@ -1,7 +1,7 @@
 import SwiftDependencyInjection
 import SwiftUI
 
-/// Signed in: the Home, Calls and Settings tabs, with the call screen
+/// Signed in: the Call, Calls and Homes tabs, with the call screen
 /// over them while a call is on (on the Mac it's a window of its own).
 struct SignedInView: View {
     private let resolver: DependencyContainer
@@ -21,10 +21,9 @@ struct SignedInView: View {
     var body: some View {
         TabView {
             NavigationStack {
-                HomeView(resolver)
+                CallView(resolver)
             }
-            .tabItem { Label("Home", image: "mdi.home") }
-            .badge(status.relayOutage ? Text("!") : nil)
+            .tabItem { Label("Call", image: "mdi.phone") }
 
             NavigationStack {
                 CallsView(resolver)
@@ -32,9 +31,10 @@ struct SignedInView: View {
             .tabItem { Label("Calls", image: "mdi.history") }
 
             NavigationStack {
-                SettingsView(resolver)
+                HomesView(resolver)
             }
-            .tabItem { Label("Settings", image: "mdi.cog") }
+            .tabItem { Label("Homes", image: "mdi.home") }
+            .badge(status.relayOutage ? Text("!") : nil)
         }
         #if !os(macOS)
         // Closes by itself when the call ends; hanging up is the way out.

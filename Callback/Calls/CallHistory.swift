@@ -56,15 +56,24 @@ struct CallInfo: Codable, Equatable {
     /// "test_call" or "app" (this phone called).
     var trigger: String
     var assistant: Assistant?
+    /// The home's name (integration 0.17+).
+    var home: String?
+    /// What the call is about, e.g. "Question" (integration 0.17+; not for
+    /// calls from this device).
+    var subject: String?
 
-    init(trigger: String, assistant: Assistant? = nil) {
+    init(trigger: String, assistant: Assistant? = nil, home: String? = nil, subject: String? = nil) {
         self.trigger = trigger
         self.assistant = assistant
+        self.home = home
+        self.subject = subject
     }
 
     init?(message: [String: Any]) {
         guard let trigger = message["trigger"] as? String else { return nil }
         self.trigger = trigger
+        home = message["home"] as? String
+        subject = message["subject"] as? String
         if let a = message["assistant"] as? [String: Any], let name = a["name"] as? String {
             assistant = Assistant(
                 name: name,
@@ -86,6 +95,14 @@ struct CallInfo: Codable, Equatable {
         case "callback.start_conversation", "assist_satellite.start_conversation": "Conversation"
         default: "Other"
         }
+    }
+}
+
+/// How a call is named while it rings: "Sunny Villa · Question".
+enum CallDisplay {
+    static func name(caller: String, subject: String?) -> String {
+        guard let subject, !subject.isEmpty else { return caller }
+        return "\(caller) · \(subject)"
     }
 }
 

@@ -45,22 +45,53 @@ final class InMemoryDebugLog: DebugLogging, @unchecked Sendable {
 }
 
 actor InMemorySessionStore: SessionStore {
-    private var session: HASession?
+    private var list: [Home]
 
-    init(session: HASession? = nil) {
-        self.session = session
+    init(homes: [Home] = []) {
+        list = homes
     }
 
-    var current: HASession? { session }
+    var homes: [Home] { list }
 
-    func set(_ new: HASession?) {
-        session = new
+    @discardableResult
+    func add(_ session: HASession, deviceName: String) -> Home {
+        if let index = list.firstIndex(where: { $0.session.baseURL == session.baseURL }) {
+            list[index].session = session
+            return list[index]
+        }
+        let home = Home(id: UUID().uuidString, session: session, deviceName: deviceName)
+        list.append(home)
+        return home
     }
 
-    func validSession() throws -> HASession {
-        guard let session else { throw AuthError.signedOut }
-        return session
+    func update(_ home: Home) {
+        if let index = list.firstIndex(where: { $0.id == home.id }) { list[index] = home }
     }
+
+    func remove(_ id: String) {
+        list.removeAll { $0.id == id }
+    }
+
+    func validSession(for id: String) throws -> HASession {
+        guard let home = list.first(where: { $0.id == id }) else { throw AuthError.signedOut }
+        return home.session
+    }
+}
+
+extension Home {
+    static let preview = Home(
+        id: "preview-home", session: .preview, homeID: "preview-instance", name: "Sunny Villa",
+        deviceName: "Preview iPhone", entityID: "assist_satellite.preview_iphone", userName: "Alex"
+    )
+
+    static let previewBeach: Home = {
+        var session = HASession.preview
+        session.baseURL = URL(string: "https://beach.example.com")!
+        return Home(
+            id: "preview-beach", session: session, homeID: "beach-instance", name: "Beach House",
+            deviceName: "Preview iPhone", entityID: "assist_satellite.preview_iphone_2", userName: "Alex"
+        )
+    }()
 }
 
 /// Signs in to every server, with `session` (or one for that server).
@@ -96,10 +127,21 @@ struct StubLoginService: LoginService {
 /// Accepts every request; calls can't connect (there's no server).
 struct StubHomeAssistantClient: HomeAssistantClient {
     var registrationFails = false
+    /// The local id of the home this client is for.
+    var home = Home.preview.id
 
     func register(voipToken: String?) async throws -> DeviceRegistration {
         if registrationFails { throw URLError(.notConnectedToInternet) }
-        return DeviceRegistration(entityID: "assist_satellite.preview_iphone")
+        let known = [Home.preview, Home.previewBeach].first { $0.id == home }
+        return DeviceRegistration(
+            entityID: known?.entityID ?? "assist_satellite.preview_iphone",
+            homeID: known?.homeID ?? "instance-\(home)",
+            homeName: known?.name, userName: "Alex"
+        )
+    }
+
+    func update(name: String?, entityID: String?) async throws -> DeviceUpdate {
+        DeviceUpdate(name: name ?? "Preview iPhone", entityID: entityID ?? "assist_satellite.preview_iphone")
     }
 
     func unregister() async {}
@@ -114,6 +156,16 @@ struct StubHomeAssistantClient: HomeAssistantClient {
 
     func resolve(_ path: String) async throws -> (URL, String) {
         throw URLError(.cannotConnectToHost)
+    }
+
+    func hasCall(_ callID: String) async -> Bool { false }
+}
+
+struct StubHomeClients: HomeClients {
+    var registrationFails = false
+
+    func client(for homeID: String) -> HomeAssistantClient {
+        StubHomeAssistantClient(registrationFails: registrationFails, home: homeID)
     }
 }
 

@@ -109,7 +109,8 @@ private struct CallRow: View {
 
     private var summary: String {
         var parts: [String] = []
-        if let info = record.info { parts.append(info.triggerDescription) }
+        // The call's subject ("Question"), else what placed it.
+        if let info = record.info { parts.append(info.subject ?? info.triggerDescription) }
         if let duration = record.duration { parts.append(CallDetailView.format(duration)) }
         parts.append(record.lines.first?.text ?? "Nothing was said.")
         return parts.joined(separator: " · ")

@@ -1,0 +1,283 @@
+import SwiftDependencyInjection
+import SwiftUI
+
+/// The Homes tab: the homes this device is signed in to. "+" adds one (the
+/// same sign-in as the first time); a home opens its settings. The gear
+/// opens settings for the app as a whole.
+struct HomesView: View {
+    private let resolver: DependencyContainer
+    @ObservedObject private var state: AppState
+    @ObservedObject private var status: ServiceStatus
+    @State private var adding = false
+
+    init(_ resolver: DependencyContainer) {
+        self.resolver = resolver
+        state = resolver.resolveRequired()
+        status = resolver.resolveRequired()
+    }
+
+    var body: some View {
+        List {
+            if status.relayOutage {
+                OutageBanner()
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+            Section {
+                ForEach(state.homes) { home in
+                    NavigationLink(value: home.id) {
+                        HomeRow(home: home, status: state.status(of: home))
+                    }
+                }
+            } footer: {
+                Text("Home Assistant calls this device through any of these homes. Tap a home to change how this device appears in it.")
+            }
+        }
+        .navigationTitle("Homes")
+        .navigationDestination(for: String.self) { id in
+            HomeDetailView(resolver, homeID: id)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { adding = true } label: {
+                    Image(systemName: "plus").accessibilityLabel("Add home")
+                }
+            }
+            ToolbarItem(placement: .navigation) {
+                NavigationLink {
+                    AppSettingsView(resolver)
+                } label: {
+                    Image("mdi.cog").accessibilityLabel("Settings")
+                }
+            }
+        }
+        .sheet(isPresented: $adding) {
+            NavigationStack {
+                LoginView(resolver)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { adding = false }
+                        }
+                    }
+            }
+        }
+        // Signed in to a new home (or again to one): close the sheet.
+        .onChange(of: state.homes) { old, new in
+            if adding, new.count > old.count || new.map(\.session) != old.map(\.session) { adding = false }
+        }
+    }
+}
+
+private struct HomeRow: View {
+    let home: Home
+    let status: HomeStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(home.title).font(.headline)
+            Text(home.session.baseURL.host() ?? "")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(status.text)
+                .font(.caption)
+                .foregroundStyle(status.failed ? Color.orange : Color.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// One home: how this device appears in it, and signing out of it.
+struct HomeDetailView: View {
+    private let homeID: String
+    @ObservedObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var deviceName = ""
+    @State private var entityID = ""
+    @State private var saving = false
+    @State private var error: String?
+    @State private var confirmingRemove = false
+
+    init(_ resolver: DependencyContainer, homeID: String) {
+        self.homeID = homeID
+        state = resolver.resolveRequired()
+    }
+
+    private var home: Home? { state.homes.first { $0.id == homeID } }
+
+    var body: some View {
+        Form {
+            if let home {
+                let status = state.status(of: home)
+                Section {
+                    TextField("Name in Home Assistant", text: $deviceName)
+                        .onSubmit { save { await state.rename(homeID, to: deviceName) } }
+                    TextField("Entity ID", text: $entityID)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .onSubmit { save { await state.setEntityID(homeID, to: entityID) } }
+                        .disabled(home.entityID == nil)
+                } header: {
+                    Text("This device")
+                } footer: {
+                    Text("Automations call this device by its entity ID, or by the person you're signed in as. Press return to save a change.")
+                }
+
+                Section {
+                    LabeledContent("Server", value: home.session.baseURL.host() ?? "")
+                    LabeledContent("Connection") {
+                        // A Label here stretches the row on iOS, so icon and text are laid out by hand.
+                        HStack(spacing: 6) {
+                            Image(isInsecure(home) ? "mdi.alert" : "mdi.lock")
+                            Text(isInsecure(home) ? "Not encrypted" : "Encrypted")
+                        }
+                        .foregroundStyle(isInsecure(home) ? Color.orange : Color.secondary)
+                    }
+                    if let user = home.userName {
+                        LabeledContent("Signed in as", value: user)
+                    }
+                    LabeledContent("Status", value: status.text)
+                    if status.failed {
+                        Button("Retry") { Task { await state.register(homeID) } }
+                    }
+                } header: {
+                    Text("Home Assistant")
+                } footer: {
+                    if isInsecure(home) {
+                        Text("This server uses http, which isn't encrypted. People on the same network could see what's said on calls. Use https if you can, for example Home Assistant Cloud or a reverse proxy, then sign out and add the home again with the https address.")
+                    }
+                }
+
+                Section {
+                    Button("Sign out of \(home.title)", role: .destructive) { confirmingRemove = true }
+                } footer: {
+                    Text("Use the \"Test call\" button on this device's page in Home Assistant to try it.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(home?.title ?? "Home")
+        .disabled(saving)
+        .onAppear(perform: load)
+        .onChange(of: home) { _, _ in load() }
+        .alert("Couldn't save", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") { error = nil; load() }
+        } message: { Text(error ?? "") }
+        .alert("Sign out of \(home?.title ?? "this home")?", isPresented: $confirmingRemove) {
+            Button("Cancel", role: .cancel) {}
+            Button("Sign Out", role: .destructive) {
+                Task {
+                    await state.remove(homeID)
+                    dismiss()
+                }
+            }
+        } message: {
+            Text("This device is removed from that Home Assistant, so it can't call this device any more.")
+        }
+    }
+
+    private func load() {
+        guard let home, !saving else { return }
+        deviceName = home.deviceName
+        entityID = home.entityID ?? ""
+    }
+
+    private func save(_ change: @escaping () async -> String?) {
+        saving = true
+        Task {
+            error = await change()
+            saving = false
+            if error == nil { load() }
+        }
+    }
+
+    private func isInsecure(_ home: Home) -> Bool { home.session.baseURL.scheme == "http" }
+}
+
+/// Settings for the app as a whole, on every home.
+struct AppSettingsView: View {
+    private let resolver: DependencyContainer
+    @ObservedObject private var state: AppState
+    @ObservedObject private var calls: CallManager
+    @ObservedObject private var history: CallHistory
+
+    init(_ resolver: DependencyContainer) {
+        self.resolver = resolver
+        state = resolver.resolveRequired()
+        calls = resolver.resolveRequired()
+        history = resolver.resolveRequired()
+    }
+
+    var body: some View {
+        Form {
+            #if !os(macOS)
+            Section {
+                Toggle("Show calls in Recents", isOn: $calls.showsCallsInRecents)
+            } footer: {
+                Text("With this on, calls with Home Assistant appear in the Phone app.")
+            }
+            #endif
+
+            Section {
+                Toggle("Save call audio", isOn: $history.savesCallAudio)
+                if history.totalAudioBytes > 0 {
+                    LabeledContent("Saved audio", value: ByteCountFormatter.string(
+                        fromByteCount: Int64(history.totalAudioBytes), countStyle: .file))
+                }
+            } header: {
+                Text("Calls")
+            } footer: {
+                Text("Keeps a recording of what's said on each call, encrypted and on this device only, so you can tap a line in Calls to hear it again. Recordings are deleted with their call.")
+            }
+
+            if !state.microphoneAllowed {
+                Section {
+                    Button("Allow microphone") { Task { await state.requestMicrophone() } }
+                } footer: {
+                    Text("Needed so Home Assistant can hear your answers.")
+                }
+            }
+
+            Section {
+                NavigationLink {
+                    DebugView(resolver)
+                } label: {
+                    Label("Debug", image: "mdi.bug")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Settings")
+    }
+}
+
+#Preview("Homes") {
+    NavigationStack {
+        HomesView(.forPreview(homes: [.preview, .previewBeach]))
+    }
+}
+
+#Preview("Relay outage") {
+    NavigationStack {
+        HomesView(.forPreview(relayOutage: true))
+    }
+}
+
+#Preview("Home") {
+    NavigationStack {
+        HomeDetailView(.forPreview(), homeID: Home.preview.id)
+    }
+}
+
+#Preview("Registration failed") {
+    NavigationStack {
+        HomeDetailView(.forPreview(registrationFails: true), homeID: Home.preview.id)
+    }
+}
+
+#Preview("Settings") {
+    NavigationStack {
+        AppSettingsView(.forPreview(microphoneAllowed: false))
+    }
+}
