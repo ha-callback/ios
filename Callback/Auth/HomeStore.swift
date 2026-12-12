@@ -1,7 +1,7 @@
 import Foundation
 
-/// What we keep after signing in. Both sign-in methods (password and QR)
-/// end with a normal Home Assistant refresh token for `clientID`.
+/// What we keep after logging in: a normal Home Assistant refresh token for
+/// `clientID`.
 struct HASession: Codable, Equatable {
     var baseURL: URL
     var clientID: String

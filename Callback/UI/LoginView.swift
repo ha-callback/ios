@@ -2,8 +2,8 @@ import AuthenticationServices
 import SwiftDependencyInjection
 import SwiftUI
 
-/// The signed-out screen. iPhone and iPad can pair by scanning a QR code or
-/// log in with Home Assistant; the Mac and Vision Pro only log in.
+/// The signed-out screen, also shown to add a home: log in on Home
+/// Assistant's own login page.
 struct LoginView: View {
     private let resolver: DependencyContainer
     @ObservedObject private var state: AppState
@@ -17,7 +17,7 @@ struct LoginView: View {
         _viewModel = StateObject(wrappedValue: viewModel ?? LoginViewModel(resolver))
     }
 
-    private var busy: Bool { state.pairing || viewModel.signingIn }
+    private var busy: Bool { viewModel.signingIn }
 
     var body: some View {
         VStack(spacing: 32) {
@@ -56,13 +56,6 @@ struct LoginView: View {
         )) {
             Button("OK") { viewModel.signInError = nil }
         } message: { Text(viewModel.signInError ?? "") }
-        #if os(iOS)
-        .sheet(isPresented: $viewModel.scanning) {
-            QRScannerSheet { text in
-                Task { await viewModel.pair(link: text) }
-            }
-        }
-        #endif
     }
 
     private var welcome: some View {
@@ -82,20 +75,8 @@ struct LoginView: View {
 
     private var buttons: some View {
         VStack(spacing: 12) {
-            #if os(iOS)
-            scanButton
-                .buttonStyle(.borderedProminent)
-            logInButton
-                .buttonStyle(.bordered)
-            Text("To get a QR code, open the Callback device in Home Assistant and press \"New pairing code\".")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
-            #else
             logInButton
                 .buttonStyle(.borderedProminent)
-            #endif
         }
         .controlSize(.large)
         .disabled(busy)
@@ -114,18 +95,6 @@ struct LoginView: View {
             .frame(maxWidth: .infinity)
         }
     }
-
-    #if os(iOS)
-    /// Pair by scanning the QR code Home Assistant shows.
-    private var scanButton: some View {
-        Button {
-            viewModel.scanQRCode()
-        } label: {
-            Label("Scan QR code", image: "mdi.qrcode-scan")
-                .frame(maxWidth: .infinity)
-        }
-    }
-    #endif
 
     private var debugMenu: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {

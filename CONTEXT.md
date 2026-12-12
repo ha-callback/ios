@@ -58,11 +58,11 @@ The protocol is specified in the integration repo: `spec/openapi.yaml` (HTTP)
 and `spec/asyncapi.yaml` (WebSocket). `tests/test_spec_contract.py` checks the
 code against them. Keep the spec, the integration and both apps in step.
 
-Sign-in, two ways: **OAuth** with Home Assistant's own login page (IndieAuth
+Sign-in: **OAuth** with Home Assistant's own login page (IndieAuth
 `client_id` = the Home Assistant origin + `/`, `redirect_uri` =
 `<origin>/api/callback/oauth/redirect`, which forwards to
-`hacallback://auth-callback`, PKCE S256), or **QR pairing** from the
-integration.
+`hacallback://auth-callback`, PKCE S256). QR pairing was removed (integration
+0.18, both apps).
 
 The typed address may leave out the scheme: `LoginAPI.candidates` gives
 `https://` then `http://`, and `AppState.findServer` uses the first that
@@ -99,8 +99,8 @@ xcodegen && open Callback.xcodeproj
 
 CI (`.github/workflows/build.yml`) builds unsigned for iOS, macOS and
 visionOS on macos-26 (Firebase 13 needs Xcode 26+). Firebase (firebase-ios-sdk 13: Crashlytics, Remote Config, Analytics on
-iOS/macOS only, Performance on iOS/visionOS only, via XcodeGen
-`destinationFilters`; `-ObjC` linker flag for Analytics) is a Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
+iOS/macOS only via XcodeGen `destinationFilters`; no Performance
+Monitoring; `-ObjC` linker flag for Analytics) is a Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
 the user's real one sits on top locally with `git update-index
 --skip-worktree`, so never stage it. Release builds upload dSYMs in a
 post-build script. Signing, the push entitlement and the App Store
@@ -127,7 +127,7 @@ Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
                     on the Homes tab and a banner above the list of homes.
                     Settings > Debug > "Test crash reporting" crashes on
                     purpose to check Crashlytics.
-Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth + QR pairing),
+Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth),
                     RelayClient, HomeStore (SessionStore: [Home] in the keychain
                     under "homes"; a single "session" from before homes is moved
                     into the first home), Keychain, HTTP. Each Home has the HA
@@ -166,8 +166,7 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
                     (AVAudioPlayer replay of one line; stops without releasing the
                     audio session when a call starts)
 Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
-                    LoginView + LoginViewModel (iPhone/iPad: scan QR or log in with HA; Mac and
-                    Vision Pro: log in with HA only),
+                    LoginView + LoginViewModel (log in with HA; no QR codes),
                     CallView (the Call tab: a menu to pick the home to call, remembered as
                     AppState.selectedHomeID in UserDefaults, then "Call home": a green
                     button centred on the screen),
@@ -200,7 +199,7 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     view/share debug log, Full logging and Test crash reporting),
                     HomeDetailView (one home: device name and entity ID, saved on
                     return via PATCH /api/callback/devices/{id}; server, connection,
-                    signed in as, status + Retry; sign out of that home), QRScannerSheet,
+                    signed in as, status + Retry; sign out of that home),
                     MacCallView (the Mac's call window: InCallView at 380×640, with
                     Answer/Decline while ringing; floats above other windows via the
                     NSWindow level, since SwiftUI's windowLevel needs macOS 15; macOS

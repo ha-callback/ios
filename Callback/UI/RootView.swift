@@ -36,26 +36,6 @@ struct RootView: View {
             // Keep the push token and device name fresh in Home Assistant.
             if phase == .active { Task { await state.register() } }
         }
-        .onOpenURL { url in
-            // "Sign in with Home Assistant" results go to the sign-in sheet,
-            // not here; ignore one that arrives anyway (e.g. a stale page).
-            guard url.host() != "auth-callback" else { return }
-            // QR code scanned with the Camera app, or the link in Home
-            // Assistant's pairing notification opened on this device.
-            Task { await state.pair(link: url.absoluteString) }
-        }
-        .overlay {
-            if state.pairing {
-                ProgressView("Pairing with Home Assistant…")
-                    .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            }
-        }
-        .alert("Couldn't pair", isPresented: Binding(
-            get: { state.pairingError != nil }, set: { if !$0 { state.pairingError = nil } }
-        )) {
-            Button("OK") { state.pairingError = nil }
-        } message: { Text(state.pairingError ?? "") }
         .alert(ServiceStatus.outageTitle, isPresented: $status.showOutageAlert) {
             Button("OK") {}
         } message: { Text(ServiceStatus.outageMessage) }

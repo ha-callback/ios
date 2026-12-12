@@ -47,7 +47,7 @@ struct DebugLogSection: View {
         } header: {
             Text("Debug log")
         } footer: {
-            Text("The log covers calls, push and pairing. It contains no passwords or tokens.")
+            Text("The log covers calls, push and sign-in. It contains no passwords or tokens.")
         }
     }
 }

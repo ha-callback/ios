@@ -20,8 +20,8 @@ packages:
   SwiftDependencyInjection:
     url: https://github.com/squeaky-nose/SwiftDependencyInjection
     from: 1.0.1
-  # Firebase: Crashlytics, Analytics (users, crash-free stats), Performance
-  # and Remote Config (relay_outage). Off without a real
+  # Firebase: Crashlytics, Analytics (users, crash-free stats) and Remote
+  # Config (relay_outage). No Performance Monitoring. Off without a real
   # Callback/GoogleService-Info.plist.
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
@@ -45,13 +45,10 @@ targets:
         product: FirebaseCrashlytics
       - package: Firebase
         product: FirebaseRemoteConfig
-      # Analytics has no visionOS build; Performance has no macOS build.
+      # Analytics has no visionOS build.
       - package: Firebase
         product: FirebaseAnalytics
         destinationFilters: [iOS, macOS]
-      - package: Firebase
-        product: FirebasePerformance
-        destinationFilters: [iOS, visionOS]
     postBuildScripts:
       # Upload symbols so Crashlytics can read crash reports. Release builds
       # only, and only with a real Firebase config.
@@ -107,7 +104,6 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [voip, audio]
         NSMicrophoneUsageDescription: Home Assistant listens to your answers during calls.
-        NSCameraUsageDescription: Scan the pairing QR code shown in Home Assistant.
         NSLocalNetworkUsageDescription: Connect to Home Assistant on your local network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

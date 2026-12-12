@@ -3,7 +3,7 @@ import Foundation
 import OSLog
 import UniformTypeIdentifiers
 
-/// A rolling debug log for troubleshooting calls, pairing and push.
+/// A rolling debug log for troubleshooting calls, sign-in and push.
 ///
 /// Lines go to Apple's unified log (subsystem = bundle id, category =
 /// "Callback": visible in Xcode and Console.app) and to a small file, so lines

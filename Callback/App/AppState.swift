@@ -22,10 +22,6 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(selectedHomeID, forKey: Self.selectedHomeKey) }
     }
     @Published private(set) var microphoneAllowed: Bool
-    /// A pairing request is running (QR code, pasted link or Camera app).
-    @Published private(set) var pairing = false
-    /// Why the last pairing attempt failed, for an alert.
-    @Published var pairingError: String?
 
     private static let selectedHomeKey = "selected_home_id"
 
@@ -141,53 +137,6 @@ final class AppState: ObservableObject {
         if !homes.contains(where: { $0.id == selectedHomeID }) { selectedHomeID = home.id }
         await requestMicrophone()
         await register(home.id)
-    }
-
-    nonisolated static let notAPairingCode =
-        "That isn't a Callback pairing code. In Home Assistant, open the Callback device, " +
-        "press \"New pairing code\", then scan the QR code that appears."
-
-    /// Pair from hacallback://pair?url=...&code=... (QR code, pasted link or
-    /// deep link). Progress and errors are published for the UI.
-    func pair(link: String) async {
-        guard !pairing else { return }
-        guard let comps = URLComponents(string: link), comps.scheme == "hacallback", comps.host == "pair",
-              let urlText = comps.queryItems?.first(where: { $0.name == "url" })?.value,
-              let code = comps.queryItems?.first(where: { $0.name == "code" })?.value,
-              let url = LoginAPI.normalize(urlText)
-        else {
-            pairingError = Self.notAPairingCode
-            return
-        }
-        pairing = true
-        defer { pairing = false }
-        do {
-            await signedIn(try await login.pair(baseURL: url, code: code))
-        } catch {
-            pairingError = Self.describePairingError(error, host: url.host() ?? urlText)
-        }
-    }
-
-    private static func describePairingError(_ error: Error, host: String) -> String {
-        if let error = error as? HTTPError {
-            switch error.status {
-            case 401:
-                return "This pairing code has expired or was already used. Press \"New pairing code\" " +
-                    "in Home Assistant and scan the new QR code."
-            case 404:
-                return "\(host) doesn't have the Callback integration installed, or it's out of date."
-            case 400:
-                return "Home Assistant rejected the pairing request: \(error.message)"
-            default:
-                return "Home Assistant returned an error: \(error.localizedDescription)"
-            }
-        }
-        if (error as? URLError) != nil {
-            return "Couldn't reach Home Assistant at \(host). If that's a local address, connect " +
-                "this phone to the same network (and allow Local Network access for Callback in " +
-                "Settings); away from home, Home Assistant needs a remote URL."
-        }
-        return error.localizedDescription
     }
 
     /// Register with every home.

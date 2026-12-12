@@ -15,10 +15,7 @@ One multiplatform SwiftUI target (no Mac Catalyst):
 Sign-in: **Sign in with Home Assistant** opens Home Assistant's own login page
 in the system sign-in sheet (OAuth with PKCE), so every login method it supports
 works, including two-factor authentication, and the app never sees your
-password. Needs the Callback integration 0.3.0 or newer. Alternatively, pair
-without a password: scan the pairing QR code (iPhone, iPad), or open the
-pairing link from Home Assistant's notification (any device; **Paste pairing
-link** also works).
+password. Needs the Callback integration 0.3.0 or newer.
 
 **Talk to Home Assistant** starts a call to your Home Assistant's assistant from
 the app (a CallKit outgoing call on iPhone, iPad and Vision Pro; the call window
@@ -48,8 +45,8 @@ into the project. After updating packages in Xcode, copy
 back and commit it.
 
 Firebase: Crashlytics (crash reports), Analytics (active users and
-crash-free stats; iPhone, iPad and Mac), Performance (app start and network
-timings; iPhone, iPad and Vision Pro) and Remote Config. The repo has a
+crash-free stats; iPhone, iPad and Mac) and Remote Config. No Performance
+Monitoring. The repo has a
 placeholder `Callback/GoogleService-Info.plist`, which leaves all of it off
 (Settings > Debug > View debug log says "no Firebase config"). To turn it on,
 add an iOS app with your bundle ID in the Firebase console, download its

@@ -3,8 +3,7 @@ import FirebaseCrashlytics
 import Foundation
 
 /// Starts Firebase: Crashlytics crash reports, Analytics (active users and
-/// crash-free stats; iPhone, iPad and Mac), Performance (app start and
-/// network timings; iPhone, iPad and Vision Pro) and Remote Config (see
+/// crash-free stats; iPhone, iPad and Mac) and Remote Config (see
 /// RemoteFlags). These start on their own once Firebase is configured.
 /// Needs a real `GoogleService-Info.plist` for this bundle ID; with the
 /// placeholder in the repo, and in unit tests, it all stays off.

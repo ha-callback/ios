@@ -2,8 +2,8 @@ import AuthenticationServices
 import Foundation
 import SwiftDependencyInjection
 
-/// The signed-out screen: pair with a QR code (or pasted link), or log in on
-/// Home Assistant's own login page after asking for its address.
+/// The signed-out screen: log in on Home Assistant's own login page after
+/// asking for its address.
 @MainActor
 final class LoginViewModel: ObservableObject {
     /// The Home Assistant address typed into the prompt. Kept after a failed
@@ -11,8 +11,6 @@ final class LoginViewModel: ObservableObject {
     @Published var serverText = ""
     /// The "Log in with Home Assistant" address prompt is showing.
     @Published var askingForServer = false
-    /// The QR code scanner is showing.
-    @Published var scanning = false
     /// Checking the server or showing its login page.
     @Published private(set) var signingIn = false
     /// Why logging in failed, for an alert.
@@ -38,16 +36,6 @@ final class LoginViewModel: ObservableObject {
 
     func logInWithHomeAssistant() {
         askingForServer = true
-    }
-
-    func scanQRCode() {
-        scanning = true
-    }
-
-    /// A QR code scanned in the app, or a pairing link pasted into it.
-    func pair(link: String) async {
-        scanning = false
-        await state.pair(link: link.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Log in at the address in `serverText`. Without a scheme, https is

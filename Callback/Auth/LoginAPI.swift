@@ -72,7 +72,6 @@ protocol LoginService: Sendable {
     func checkServer(baseURL: URL) async throws
     func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession
     func refresh(_ s: HASession) async throws -> HASession
-    func pair(baseURL: URL, code: String) async throws -> HASession
     func revoke(_ s: HASession) async
 }
 
@@ -135,15 +134,6 @@ struct LoginAPI: LoginService {
             form: ["grant_type": "refresh_token", "refresh_token": s.refreshToken, "client_id": s.clientID]
         )
         return try Self.session(from: result, baseURL: s.baseURL, clientID: s.clientID, refreshToken: s.refreshToken)
-    }
-
-    func pair(baseURL: URL, code: String) async throws -> HASession {
-        let client = Self.clientID(for: baseURL)
-        let result = try await HTTP.send(
-            baseURL.appending(path: "api/callback/pair"),
-            json: ["code": code, "client_id": client]
-        )
-        return try Self.session(from: result, baseURL: baseURL, clientID: client, refreshToken: nil)
     }
 
     func revoke(_ s: HASession) async {

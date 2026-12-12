@@ -27,7 +27,6 @@ actor ScriptedLoginService: LoginService {
 
     func exchange(code: String, verifier: String, baseURL: URL) async throws -> HASession { .preview }
     func refresh(_ s: HASession) async throws -> HASession { s }
-    func pair(baseURL: URL, code: String) async throws -> HASession { .preview }
     func revoke(_ s: HASession) async {}
 }
 

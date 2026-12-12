@@ -110,10 +110,6 @@ struct StubLoginService: LoginService {
 
     func refresh(_ s: HASession) async throws -> HASession { s }
 
-    func pair(baseURL: URL, code: String) async throws -> HASession {
-        session ?? Self.session(for: baseURL)
-    }
-
     func revoke(_ s: HASession) async {}
 
     private static func session(for baseURL: URL) -> HASession {
