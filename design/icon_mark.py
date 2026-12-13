@@ -18,15 +18,20 @@ def xform(path,s,dx,dy):
         elif cmd=='C': p=n(6); out.append(' '.join(f(X(p[k]))+','+f(Y(p[k+1])) for k in (0,2,4)))
         elif cmd=='A': rx,ry,r,la,sw,x,y=n(7); out.append(f'{f(rx*s)},{f(ry*s)} {f(r)} {int(la)},{int(sw)} {f(X(x))},{f(Y(y))}')
     return ''.join(out)
-def build(fit=21.5, hs=1, ph=0.4, hy=14.4, r1=3.2, r2=5.6, w=1.5, t=0.55):
+def build(fit=21.5, hs=1, ph=0.4, hy=14.4, r1=3.2, r2=5.6, w=1.5, t=0.55, house_w=None):
     # house in its own 24 grid, scaled by hs; handset centred in the body
     body=xform(HANDSET,ph,12-12*ph,hy-12*ph)
     # wave centre: point at fraction t along the right roof slope (apex 12,3 -> eave 22,12), house coords
     cx,cy=12+10*t,3+9*t
-    # fit the whole mark (house + outer wave) into a 20-unit box centred at 12,12
-    x0,x1=2,max(22,cx+r2+w/2); y0,y1=min(3,cy-r2-w/2),21
-    s=fit/max(x1-x0,y1-y0)
-    dx=12-(x0+x1)/2*s; dy=12-(y0+y1)/2*s
+    if house_w:
+        # centre the house itself (its box is 2..22 x 3..21, centre 12,12) at house_w units wide;
+        # the waves stick out top-right without moving it
+        s=house_w/20; dx=dy=12-12*s
+    else:
+        # fit the whole mark (house + outer wave) into a fit-unit box centred at 12,12
+        x0,x1=2,max(22,cx+r2+w/2); y0,y1=min(3,cy-r2-w/2),21
+        s=fit/max(x1-x0,y1-y0)
+        dx=12-(x0+x1)/2*s; dy=12-(y0+y1)/2*s
     global LAST; LAST=(s,dx,dy)
     house=xform(HOUSE,s,dx,dy)+xform(body,s,dx,dy)
     Cx,Cy=cx*s+dx,cy*s+dy

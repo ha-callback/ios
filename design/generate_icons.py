@@ -1,6 +1,8 @@
 import sys, math, re
 sys.path.insert(0, sys.argv[1]); import icon_mark as d
-H, W, SW = d.build(w=1.7)          # option A
+# House centred at 66% of the tile width (like the Home Assistant icon); the
+# waves sit close to the roof and stick out top-right without moving it.
+H, W, SW = d.build(w=1.7, t=0.62, r1=2.7, r2=4.8, ph=0.46, hy=14.6, house_w=24.3)
 sw = float(SW)
 # extent of the mark around (12,12): house vertices + outer wave
 hs,hdx,hdy=d.LAST
@@ -18,10 +20,12 @@ def svg(name, body, vb="0 0 1024 1024", size=1024):
     open(name,'w').write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="{vb}">\n  {body}\n</svg>\n')
 # iOS: full bleed, 24-grid mapped to 672 px as before
 svg('app.svg', '<rect width="1024" height="1024" fill="#03A9F4"/>\n  '+mark('#FFFFFF','translate(176,176) scale(28)'))
-# Circle-cropped platforms (Android adaptive, visionOS): Android: mark within radius 26.5dp (safe zone 33dp) so it matches iOS; visionOS: radius 32 of 108
-ks=26.5/R; at=54-12*ks
+# Circle-cropped platforms (Android adaptive, visionOS): the house stays centred and the
+# waves may reach just inside the circle's safe edge, so the house is about as big as on iOS.
+# Android: whole mark within radius 32dp (safe zone 33dp). visionOS: within 430 px of 512.
+ks=32/R; at=54-12*ks
 print('android scale',ks, file=sys.stderr)
-vs=32/R/108*1024; vt=512-12*vs
+vs=430/R; vt=512-12*vs
 svg('vision-front.svg', mark('#FFFFFF',f'translate({vt:.3f},{vt:.3f}) scale({vs:.4f})'))
 # Home Assistant: transparent, trimmed square around the mark
 side=max(x1-x0,y1-y0); mx=(x0+x1)/2-side/2; my=(y0+y1)/2-side/2

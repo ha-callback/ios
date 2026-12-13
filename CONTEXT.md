@@ -224,7 +224,10 @@ with every icon in use (it rewrites the folder). In a toolbar, use
 `Image("mdi.x")` with an accessibility label: a `Label` there showed its title.
 App icon: MDI home with the MDI phone handset cut out, centred on the whole
 house, and the two phone-in-talk waves outside the roof (the house is
-calling), white on `#03A9F4` (Home Assistant blue).
+calling), white on `#03A9F4` (Home Assistant blue). The house itself is
+centred in the tile at 66% of its width, about the size of the house in the
+Home Assistant app's icon; the waves sit close to the roof and stick out
+top-right without moving it (`house_w` in `design/icon_mark.py`).
 
 - iOS and macOS: `Callback/AppIcon.icon`, an Icon Composer document (open it
   in Icon Composer to tweak). Background is an automatic gradient from
