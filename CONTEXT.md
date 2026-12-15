@@ -199,7 +199,10 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     view/share debug log, Full logging and Test crash reporting),
                     HomeDetailView (one home: device name and entity ID, saved on
                     return via PATCH /api/callback/devices/{id}; server, connection,
-                    signed in as, status + Retry; sign out of that home),
+                    signed in as, status + Retry, push relay (the host Home
+                    Assistant gave at the last registration, or "None: Home
+                    Assistant sends calls itself"; HomeStatus.relayText);
+                    sign out of that home),
                     MacCallView (the Mac's call window: InCallView at 380×640, with
                     Answer/Decline while ringing; floats above other windows via the
                     NSWindow level, since SwiftUI's windowLevel needs macOS 15; macOS

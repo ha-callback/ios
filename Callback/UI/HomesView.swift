@@ -138,6 +138,9 @@ struct HomeDetailView: View {
                         LabeledContent("Signed in as", value: user)
                     }
                     LabeledContent("Status", value: status.text)
+                    if let relay = status.relayText {
+                        LabeledContent("Push relay", value: relay)
+                    }
                     if status.failed {
                         Button("Retry") { Task { await state.register(homeID) } }
                     }

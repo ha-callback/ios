@@ -10,6 +10,14 @@ struct HomeStatus: Equatable {
     var failed = false
     /// The push relay Home Assistant asked for at the last registration.
     var relayHost: String?
+    /// The last registration reached Home Assistant, so `relayHost` is known.
+    var registered = false
+
+    /// What Homes shows as the push relay, once registered.
+    var relayText: String? {
+        guard registered else { return nil }
+        return relayHost ?? "None: Home Assistant sends calls itself"
+    }
 }
 
 @MainActor
@@ -154,6 +162,7 @@ final class AppState: ObservableObject {
         do {
             let result = try await clients.client(for: homeID).register(voipToken: token)
             status.relayHost = result.relayURL?.host()
+            status.registered = true
             status.failed = result.relayError != nil
             home.entityID = result.entityID
             home.homeID = result.homeID ?? home.homeID

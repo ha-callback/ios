@@ -130,6 +130,7 @@ struct StubHomeAssistantClient: HomeAssistantClient {
         if registrationFails { throw URLError(.notConnectedToInternet) }
         let known = [Home.preview, Home.previewBeach].first { $0.id == home }
         return DeviceRegistration(
+            relayURL: URL(string: "https://callback-relay.clouddotdot.com"),
             entityID: known?.entityID ?? "assist_satellite.preview_iphone",
             homeID: known?.homeID ?? "instance-\(home)",
             homeName: known?.name, userName: "Alex"
