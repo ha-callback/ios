@@ -22,3 +22,63 @@ jobs:
           xcodebuild build -project Callback.xcodeproj -scheme Callback
           -destination "${{ matrix.destination }}"
           CODE_SIGNING_ALLOWED=NO
+
+  test:
+    # Firebase 13 needs Xcode 26+ (Swift tools 6.2).
+    runs-on: macos-26
+    permissions:
+      contents: write # the coverage badge, on the badges branch
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen && xcodegen
+      # Runner images change which simulators they ship, so take an iPhone
+      # from the newest iOS runtime (a numbered one, e.g. "iPhone 17", if any)
+      # rather than naming one.
+      - name: Pick an iPhone simulator
+        id: simulator
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          version = lambda runtime: [int(n) for n in runtime.split(".iOS-")[1].split("-") if n.isdigit()]
+          phones = [d for runtime in sorted((r for r in devices if ".iOS-" in r), key=version, reverse=True)
+                    for d in devices[runtime] if d["name"].startswith("iPhone")]
+          numbered = [d for d in phones if d["name"][len("iPhone "):][:1].isdigit()]
+          print((numbered or phones)[0]["udid"])')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | grep "$udid"
+      # The committed GoogleService-Info.plist is a placeholder, so Firebase
+      # stays off and the tests need no secrets.
+      - name: Test
+        run: >
+          xcodebuild test -project Callback.xcodeproj -scheme Callback
+          -destination "id=${{ steps.simulator.outputs.udid }}"
+          -enableCodeCoverage YES -resultBundlePath Tests.xcresult
+          CODE_SIGNING_ALLOWED=NO
+      - name: Line coverage
+        id: coverage
+        run: |
+          percent=$(xcrun xccov view --report --json Tests.xcresult | python3 -c '
+          import json, sys
+          targets = json.load(sys.stdin)["targets"]
+          print(round(next(t["lineCoverage"] for t in targets if t["name"] == "Callback.app") * 100))')
+          echo "percent=$percent" >> "$GITHUB_OUTPUT"
+          echo "Line coverage: **${percent}%**" >> "$GITHUB_STEP_SUMMARY"
+      # Writes the percentage to coverage.json on the badges branch, which the
+      # README's shields.io badge reads. Main only; no outside service.
+      - name: Publish the coverage badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          PERCENT: ${{ steps.coverage.outputs.percent }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$PERCENT" -ge 90 ]; then color=brightgreen
+          elif [ "$PERCENT" -ge 75 ]; then color=green
+          elif [ "$PERCENT" -ge 60 ]; then color=yellow
+          else color=red; fi
+          dir="$RUNNER_TEMP/badges"
+          mkdir -p "$dir" && cd "$dir" && git init -q -b badges
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$PERCENT" "$color" > coverage.json
+          git add coverage.json
+          git -c user.name="github-actions[bot]" -c user.email="41898283+github-actions[bot]@users.noreply.github.com" commit -q -m "Coverage ${PERCENT}%"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:badges

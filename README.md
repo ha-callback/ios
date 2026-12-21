@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/ha-callback/ios/actions/workflows/build.yml"><img src="https://github.com/ha-callback/ios/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
+  <a href="https://github.com/ha-callback/ios/actions/workflows/build.yml"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fha-callback%2Fios%2Fbadges%2Fcoverage.json" alt="Coverage"></a>
   <a href="https://github.com/ha-callback/ios/releases/latest"><img src="https://img.shields.io/github/v/release/ha-callback/ios?label=version" alt="Latest version"></a>
   <img src="https://img.shields.io/badge/iOS-17%2B-black?logo=apple" alt="iOS 17+">
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">

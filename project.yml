@@ -67,6 +67,9 @@ targets:
           - ${SRCROOT}/Callback/GoogleService-Info.plist
     scheme:
       testTargets: [CallbackTests]
+      # Line coverage of the app (not the test bundle); CI reads it with xccov.
+      gatherCoverageData: true
+      coverageTargets: [Callback]
     settings:
       base:
         # Must match the bundle ID registered with APNs / the relay.

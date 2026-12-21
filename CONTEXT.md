@@ -101,7 +101,15 @@ xcodegen && open Callback.xcodeproj
 ```
 
 CI (`.github/workflows/build.yml`) builds unsigned for iOS, macOS and
-visionOS on macos-26 (Firebase 13 needs Xcode 26+). Firebase (firebase-ios-sdk 13: Crashlytics, Remote Config, Analytics on
+visionOS on macos-26 (Firebase 13 needs Xcode 26+). Its `test` job runs
+CallbackTests on an iPhone simulator (newest iOS runtime on the runner,
+picked with `simctl list -j`) with `-enableCodeCoverage YES`, reads the
+`Callback.app` target's `lineCoverage` from `xcrun xccov view --report --json
+Tests.xcresult` (app only; the scheme's `coverageTargets: [Callback]` leaves
+the test bundle out), and puts it in the job summary. On pushes to `main` it
+force-pushes `coverage.json` (shields.io endpoint format) to the `badges`
+branch, which the README's coverage badge reads. No outside service; the
+placeholder Firebase plist means the tests need no secrets. Firebase (firebase-ios-sdk 13: Crashlytics, Remote Config, Analytics on
 iOS/macOS only via XcodeGen `destinationFilters`; no Performance
 Monitoring; `-ObjC` linker flag for Analytics) is a Swift package. `Callback/GoogleService-Info.plist` in git is a placeholder;
 the user's real one sits on top locally with `git update-index
@@ -237,7 +245,7 @@ CallbackTests/      Swift Testing unit tests (iOS and Mac, hosted by the app):
                     TestSupport has ScriptedLoginService and helpers that build a
                     fresh container per test. Run: xcodegen, then
                     xcodebuild test -scheme Callback -destination <an iPhone simulator>
-                    CODE_SIGNING_ALLOWED=NO. CI only builds; it doesn't run them yet.
+                    CODE_SIGNING_ALLOWED=NO. CI's `test` job runs them with coverage.
 ```
 
 Icons: Material Design Icons (Pictogrammers, `@mdi/svg`, Apache 2.0), the set
