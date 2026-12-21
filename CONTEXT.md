@@ -252,7 +252,7 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     restores it at launch with no call, so it closes itself then and
                     opens the main window, id "main", if nothing else is showing),
                     DebugLogView
-CallbackTests/      Swift Testing unit tests (iOS and Mac, hosted by the app):
+CallbackTests/      Swift Testing unit tests (iOS, Mac and visionOS, hosted by the app):
                     login address candidates, findServer, the http warning.
                     TestSupport has ScriptedLoginService and helpers that build a
                     fresh container per test. Run: xcodegen, then
@@ -261,6 +261,8 @@ CallbackTests/      Swift Testing unit tests (iOS and Mac, hosted by the app):
                     They also run on the Mac (-destination 'platform=macOS', signed:
                     project.yml sets the macOS TEST_HOST); MacIncomingCallTests and
                     the Mac permissions-footer tests only run there.
+                    On the Vision Pro simulator: -destination <its id>,
+                    CODE_SIGNING_ALLOWED=NO (local only; CI runs the iPhone simulator).
 ```
 
 Icons: Material Design Icons (Pictogrammers, `@mdi/svg`, Apache 2.0), the set

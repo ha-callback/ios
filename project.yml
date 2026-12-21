@@ -119,7 +119,7 @@ targets:
   CallbackTests:
     type: bundle.unit-test
     platform: auto
-    supportedDestinations: [iOS, macOS]
+    supportedDestinations: [iOS, macOS, visionOS]
     sources: [CallbackTests]
     dependencies:
       - target: Callback
