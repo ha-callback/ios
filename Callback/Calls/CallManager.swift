@@ -330,6 +330,7 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         callStarted(session, outgoing: false)
         session.answer()
         action.fulfill()
+        activateAudioInSimulator(provider)
     }
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
@@ -348,6 +349,26 @@ final class CallManager: NSObject, ObservableObject, CXProviderDelegate {
         session.answer()  // our side "answers" at once: connect and start audio
         provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
         action.fulfill()
+        activateAudioInSimulator(provider)
+    }
+
+    /// The simulator's CallKit never activates the audio session (no
+    /// `didActivate`), so a call there waits for audio forever. In the
+    /// simulator only, turn the audio on ourselves; devices are unchanged.
+    private func activateAudioInSimulator(_ provider: CXProvider) {
+        #if targetEnvironment(simulator)
+        DispatchQueue.main.async {
+            let audioSession = AVAudioSession.sharedInstance()
+            do {
+                try audioSession.setActive(true)
+            } catch {
+                self.log.log("callkit", "simulator: audio session failed to start: \(error)")
+                return
+            }
+            self.log.log("callkit", "simulator: CallKit doesn't activate audio here; activating it ourselves")
+            self.provider(provider, didActivate: audioSession)
+        }
+        #endif
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {

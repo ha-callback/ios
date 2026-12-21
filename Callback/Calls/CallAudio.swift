@@ -3,12 +3,33 @@ import AVFoundation
 import UIKit
 #endif
 
+/// What a call needs from its audio: the real `CallAudio`, or a fake in
+/// tests (the real one needs a sound device).
+protocol CallAudioEngine: AnyObject {
+    /// Called on the audio thread with 16 kHz mono Int16 PCM.
+    var onCapture: ((Data) -> Void)? { get set }
+    /// Debug log lines (any thread).
+    var onLog: ((String) -> Void)? { get set }
+    var microphoneReady: Bool { get }
+    func microphoneNeeded()
+    func start() throws
+    func stop()
+    func beginStream(rate: Double, channels: Int, label: String) -> Int?
+    func appendStream(_ handle: Int, pcm: Data)
+    func endStream(_ handle: Int, completion: @escaping () -> Void)
+    func play(pcm: Data, rate: Double, channels: Int, completion: @escaping () -> Void)
+    func play(file url: URL, completion: @escaping () -> Void)
+    func play(tone: Tone, completion: @escaping () -> Void)
+    func buzz()
+    func stopPlayback()
+}
+
 /// Microphone capture and speaker playback for one call.
 ///
 /// Capture runs through Apple's voice processing (echo cancellation, noise
 /// suppression) and is converted to what Home Assistant's speech-to-text
 /// expects: 16 kHz, 16-bit, mono PCM. Playback accepts PCM at any rate.
-final class CallAudio {
+final class CallAudio: CallAudioEngine {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let playFormat = AVAudioFormat(

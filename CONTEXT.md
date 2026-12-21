@@ -164,14 +164,19 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
                     key in the keychain), PushManager (PushKit VoIP / macOS alert pushes),
                     CallManager (CallKit; calls show in Phone's Recents unless switched
                     off in Settings; tapping one
-                    just opens the app: INStartCallIntent not handled yet),
+                    just opens the app: INStartCallIntent not handled yet; in the
+                    simulator, whose CallKit never activates the audio session, it
+                    activates it itself after Start/Answer so calls work there;
+                    incoming VoIP pushes still never reach a simulator),
                     MacCallManager (macOS call window; rings from the push via
                     AppDelegate didReceiveRemoteNotification while running, whichever
                     app is in front (willPresent only runs while Callback is active),
                     and from a click on the notification; the notification delegate
                     is set in applicationWillFinishLaunching so a click that launches
                     the app isn't lost; bounces the Dock icon while ringing),
-                    CallSession (the WebSocket protocol; reports CallActivity
+                    CallSession (the WebSocket protocol; its audio is a
+                    CallAudioEngine, the real CallAudio or a fake in tests; starts
+                    the audio once per activation; reports CallActivity
                     listening/speaking; pairs audio with transcript lines by role:
                     each audio_start..audio_end clip = one assistant line, each
                     listen..stop_listening window = one user line, whichever arrives

@@ -71,7 +71,7 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     /// The home this call is with.
     let client: HomeAssistantClient
     private let debugLog: DebugLogging
-    private let audio = CallAudio()
+    private let audio: CallAudioEngine
     private var urlSession: URLSession?
     private var socket: URLSessionWebSocketTask?
     private var socketOpen = false
@@ -133,8 +133,10 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
     // Log lines written before the socket opened, forwarded once it does.
     private var pendingLogs: [String] = []
 
-    init(uuid: UUID, callID: String, caller: String, client: HomeAssistantClient, log: DebugLogging) {
+    init(uuid: UUID, callID: String, caller: String, client: HomeAssistantClient, log: DebugLogging,
+         audio: CallAudioEngine = CallAudio()) {
         self.uuid = uuid
+        self.audio = audio
         self.callID = callID
         self.caller = caller
         self.client = client
@@ -213,6 +215,8 @@ final class CallSession: NSObject, URLSessionWebSocketDelegate {
 
     /// CallKit activated the audio session.
     func audioDidActivate() {
+        // Once per activation (the simulator activates it itself as well).
+        guard !audioActive else { return }
         log("audio session activated")
         do {
             try audio.start()
