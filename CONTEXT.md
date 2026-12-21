@@ -124,6 +124,14 @@ Xcode Cloud builds with automatic package resolution off. Tested in a clean
 copy with `-disableAutomaticPackageResolution`, not yet on Xcode Cloud.
 `ITSAppUsesNonExemptEncryption` is NO (only OS encryption: HTTPS, CryptoKit).
 
+Xcode Cloud's `Test - macOS` runs on Apple's own Mac, which isn't in the Mac
+development profile (only registered Macs are), so macOS refused to launch an
+app claiming the profile-only push and time-sensitive entitlements ("Launchd
+job spawn failed"). `ci_scripts/ci_pre_xcodebuild.sh` removes those two from
+`Callback-macOS.entitlements` for `build-for-testing` only; archives keep
+them. The tests don't need push. `Test - visionOS` needs a destination
+Xcode Cloud's runtime has (Recommended visionOS Simulators).
+
 ```
 Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
                     DebugLog (in-app log, also sent to HA), FullLogging
