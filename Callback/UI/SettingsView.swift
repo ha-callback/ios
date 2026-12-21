@@ -26,6 +26,42 @@ struct SettingsView: View {
         history = resolver.resolveRequired()
     }
 
+    #if os(macOS)
+    static let microphoneRefusedText =
+        "You turned the microphone off for Callback, so Home Assistant can't hear your answers. Turn it on in " +
+        "System Settings > Privacy & Security > Microphone."
+    #else
+    static let microphoneRefusedText =
+        "You turned the microphone off for Callback, so Home Assistant can't hear your answers. Turn on " +
+        "Microphone in Settings."
+    #endif
+
+    /// The system's own settings for this app (the Mac: its microphone privacy pane).
+    private func openMicrophoneSettings() {
+        #if os(macOS)
+        let address = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        #else
+        let address = UIApplication.openSettingsURLString
+        #endif
+        if let url = URL(string: address) { openURL(url) }
+    }
+
+    /// What's missing and how to fix it, one sentence each.
+    private var permissionsFooter: String {
+        var lines: [String] = []
+        if !state.microphoneAllowed {
+            lines.append(state.microphoneRefused
+                ? Self.microphoneRefusedText
+                : "The microphone is needed so Home Assistant can hear your answers.")
+        }
+        #if os(macOS)
+        if !state.notificationsAllowed {
+            lines.append("Calls ring as notifications on the Mac. Turn on notifications for Callback in System Settings.")
+        }
+        #endif
+        return lines.joined(separator: " ")
+    }
+
     var body: some View {
         Form {
             if status.relayOutage {
@@ -54,27 +90,30 @@ struct SettingsView: View {
                 Text("Keeps a recording of what's said on each call, encrypted and on this device only, so you can tap a line in Calls to hear it again. Recordings are deleted with their call.")
             }
 
-            if !state.microphoneAllowed {
+            if state.needsPermissions {
                 Section {
-                    Button("Allow microphone") { Task { await state.requestMicrophone() } }
-                } footer: {
-                    Text("Needed so Home Assistant can hear your answers.")
-                }
-            }
-
-            #if os(macOS)
-            if !state.notificationsAllowed {
-                Section {
-                    Button("Open notification settings") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
-                            openURL(url)
+                    if !state.microphoneAllowed {
+                        if state.microphoneRefused {
+                            Button("Open Settings") { openMicrophoneSettings() }
+                        } else {
+                            Button("Allow microphone") { Task { await state.requestMicrophone() } }
                         }
                     }
+                    #if os(macOS)
+                    if !state.notificationsAllowed {
+                        Button("Open notification settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                                openURL(url)
+                            }
+                        }
+                    }
+                    #endif
+                } header: {
+                    Text("Permissions")
                 } footer: {
-                    Text("Calls ring as notifications on the Mac. Turn on notifications for Callback in System Settings.")
+                    Text(permissionsFooter)
                 }
             }
-            #endif
 
             Section {
                 ForEach(state.homes) { home in
@@ -95,6 +134,10 @@ struct SettingsView: View {
                 } label: {
                     Label("Debug", image: "mdi.bug")
                 }
+            } footer: {
+                Text(AppVersion.text(Bundle.main.infoDictionary))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
             }
         }
         .formStyle(.grouped)

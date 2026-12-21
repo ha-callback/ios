@@ -25,11 +25,15 @@ struct SystemNotificationPermission: NotificationPermission {
 /// Whether the app may use the microphone, and asking for it.
 protocol MicrophonePermission: Sendable {
     var isGranted: Bool { get }
+    /// Asked and refused: the system won't ask again, so only its Settings
+    /// app can turn the microphone back on.
+    var wasRefused: Bool { get }
     func request() async -> Bool
 }
 
 struct SystemMicrophonePermission: MicrophonePermission {
     var isGranted: Bool { AVAudioApplication.shared.recordPermission == .granted }
+    var wasRefused: Bool { AVAudioApplication.shared.recordPermission == .denied }
 
     func request() async -> Bool {
         await AVAudioApplication.requestRecordPermission()

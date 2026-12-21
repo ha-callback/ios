@@ -29,7 +29,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.1.1"
+    MARKETING_VERSION: "1.1.2"
     CURRENT_PROJECT_VERSION: "1"
     # The publisher's Apple Developer Team ID (forks: change it, or pick yours in Xcode > Signing).
     DEVELOPMENT_TEAM: "A5SB3DZ83M"
@@ -89,6 +89,9 @@ targets:
       path: Callback/Info.plist
       properties:
         CFBundleDisplayName: Callback
+        # XcodeGen otherwise writes 1.0 (1), ignoring the build settings.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
         # Only standard encryption built into the OS (HTTPS, CryptoKit), so
         # App Store Connect doesn't ask about export compliance on each upload.

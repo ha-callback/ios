@@ -186,6 +186,7 @@ struct FixedNotificationPermission: NotificationPermission {
 
 struct FixedMicrophonePermission: MicrophonePermission {
     var isGranted: Bool
+    var wasRefused = false
 
     func request() async -> Bool { isGranted }
 }

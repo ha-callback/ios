@@ -7,6 +7,7 @@ extension DependencyContainer {
     static func forPreview(
         signedIn: Bool = true,
         microphoneAllowed: Bool = true,
+        microphoneRefused: Bool = false,
         notificationsAllowed: Bool = true,
         registrationFails: Bool = false,
         logLines: [String] = InMemoryDebugLog.sampleLines,
@@ -31,7 +32,7 @@ extension DependencyContainer {
             InMemoryDeviceSettings(deviceName: "Preview iPhone")
         }
         resolver.register(MicrophonePermission.self, registration: .singleton) {
-            FixedMicrophonePermission(isGranted: microphoneAllowed)
+            FixedMicrophonePermission(isGranted: microphoneAllowed, wasRefused: microphoneRefused)
         }
         resolver.register(NotificationPermission.self, registration: .singleton) {
             FixedNotificationPermission(allowed: notificationsAllowed)

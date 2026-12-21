@@ -30,6 +30,9 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(selectedHomeID, forKey: Self.selectedHomeKey) }
     }
     @Published private(set) var microphoneAllowed: Bool
+    /// Refused once: "Allow microphone" can't ask again, so Settings shows
+    /// a button that opens the system's Settings app instead.
+    @Published private(set) var microphoneRefused: Bool
     /// Only ever false on the Mac (see NotificationPermission).
     @Published private(set) var notificationsAllowed = true
 
@@ -72,6 +75,7 @@ final class AppState: ObservableObject {
         self.network = network
         self.log = log
         microphoneAllowed = microphone.isGranted
+        microphoneRefused = microphone.wasRefused
         Task { await refreshPermissions() }
         selectedHomeID = UserDefaults.standard.string(forKey: Self.selectedHomeKey)
         Task { await reloadHomes(); await register() }
@@ -266,6 +270,7 @@ final class AppState: ObservableObject {
 
     func requestMicrophone() async {
         microphoneAllowed = await microphone.request()
+        microphoneRefused = microphone.wasRefused
     }
 
     /// A permission the app needs is missing: the Settings tab shows a badge
@@ -276,6 +281,7 @@ final class AppState: ObservableObject {
     /// the system's settings (the app coming back to the front).
     func refreshPermissions() async {
         microphoneAllowed = microphone.isGranted
+        microphoneRefused = microphone.wasRefused
         notificationsAllowed = await notifications.isAllowed()
     }
 
