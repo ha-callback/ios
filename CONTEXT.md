@@ -197,14 +197,16 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     the call ends),
                     SettingsView (the Settings tab, cog icon: the outage banner,
                     Recents switch (iOS/visionOS), Save call audio, a
-                    Permissions section while something is missing: "Allow
-                    microphone" before it's been asked, "Open Settings" once
-                    it's been refused (the system won't ask again; opens the
-                    app's page in Settings, or the Mac's microphone privacy
-                    pane; AppState.microphoneRefused), "Open notification
-                    settings" on the Mac while notifications are turned off
+                    Permissions section, always shown like Android's: a
+                    Microphone row (and Notifications on the Mac) with a tick
+                    once allowed, else "Allow" before it's been asked or
+                    "Open Settings" once it's been refused (the system won't
+                    ask again; opens the app's page in Settings, or the Mac's
+                    microphone privacy pane; AppState.microphoneRefused); the
+                    Mac's Notifications row opens its notification settings
                     (NotificationPermission; iPhone/iPad/Vision Pro ring via
-                    CallKit and need none). The tab shows a "!" badge for a
+                    CallKit and need none, which the footer says;
+                    SettingsView.permissionsFooter). The tab shows a "!" badge for a
                     relay outage or while either permission is missing
                     (AppState.needsPermissions, read again whenever the app
                     comes to the front),

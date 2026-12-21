@@ -46,19 +46,26 @@ struct SettingsView: View {
         if let url = URL(string: address) { openURL(url) }
     }
 
-    /// What's missing and how to fix it, one sentence each.
     private var permissionsFooter: String {
+        Self.permissionsFooter(microphoneRefused: state.microphoneRefused, notificationsAllowed: state.notificationsAllowed)
+    }
+
+    /// How to fix whatever is off; once everything is on, what the section is for.
+    static func permissionsFooter(microphoneRefused: Bool, notificationsAllowed: Bool) -> String {
         var lines: [String] = []
-        if !state.microphoneAllowed {
-            lines.append(state.microphoneRefused
-                ? Self.microphoneRefusedText
-                : "The microphone is needed so Home Assistant can hear your answers.")
-        }
+        if microphoneRefused { lines.append(microphoneRefusedText) }
         #if os(macOS)
-        if !state.notificationsAllowed {
-            lines.append("Calls ring as notifications on the Mac. Turn on notifications for Callback in System Settings.")
+        if !notificationsAllowed {
+            lines.append("Turn on notifications for Callback in System Settings.")
         }
         #endif
+        if lines.isEmpty {
+            #if os(macOS)
+            lines.append("Both are needed for calls to ring and work.")
+            #else
+            lines.append("Calls ring through the system's call screen, so they need no notification permission.")
+            #endif
+        }
         return lines.joined(separator: " ")
     }
 
@@ -90,29 +97,37 @@ struct SettingsView: View {
                 Text("Keeps a recording of what's said on each call, encrypted and on this device only, so you can tap a line in Calls to hear it again. Recordings are deleted with their call.")
             }
 
-            if state.needsPermissions {
-                Section {
-                    if !state.microphoneAllowed {
-                        if state.microphoneRefused {
-                            Button("Open Settings") { openMicrophoneSettings() }
-                        } else {
-                            Button("Allow microphone") { Task { await state.requestMicrophone() } }
-                        }
+            Section {
+                PermissionRow(
+                    title: "Microphone",
+                    detail: "Lets Home Assistant hear your answers.",
+                    icon: "mdi.microphone",
+                    allowed: state.microphoneAllowed,
+                    action: state.microphoneRefused ? "Open Settings" : "Allow"
+                ) {
+                    if state.microphoneRefused {
+                        openMicrophoneSettings()
+                    } else {
+                        Task { await state.requestMicrophone() }
                     }
-                    #if os(macOS)
-                    if !state.notificationsAllowed {
-                        Button("Open notification settings") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
-                                openURL(url)
-                            }
-                        }
-                    }
-                    #endif
-                } header: {
-                    Text("Permissions")
-                } footer: {
-                    Text(permissionsFooter)
                 }
+                #if os(macOS)
+                PermissionRow(
+                    title: "Notifications",
+                    detail: "Calls ring as notifications on the Mac.",
+                    icon: "mdi.bell",
+                    allowed: state.notificationsAllowed,
+                    action: "Open Settings"
+                ) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                        openURL(url)
+                    }
+                }
+                #endif
+            } header: {
+                Text("Permissions")
+            } footer: {
+                Text(permissionsFooter)
             }
 
             Section {
@@ -360,5 +375,37 @@ struct HomeDetailView: View {
 #Preview("Microphone not allowed") {
     NavigationStack {
         SettingsView(.forPreview(microphoneAllowed: false))
+    }
+}
+
+/// One permission: what it's for, then a tick once it's allowed or a button to allow it.
+private struct PermissionRow: View {
+    let title: String
+    let detail: String
+    let icon: String
+    let allowed: Bool
+    let action: String
+    let allow: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(icon)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if allowed {
+                Image("mdi.check-circle")
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel("On")
+            } else {
+                Button(action, action: allow)
+                    .buttonStyle(.borderless)
+            }
+        }
     }
 }
