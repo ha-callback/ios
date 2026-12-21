@@ -60,10 +60,11 @@ struct LoginView: View {
 
     private var welcome: some View {
         VStack(spacing: 16) {
-            Image("mdi.phone-in-talk")
-                .font(.system(size: 56))
-                .foregroundStyle(.orange)
-                .symbolRenderingMode(.hierarchical)
+            Image("BrandIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 72, height: 72)
+                .accessibilityHidden(true)
             Text("Callback")
                 .font(.largeTitle.bold())
             Text("Home Assistant calls you, asks a question and acts on your answer.")

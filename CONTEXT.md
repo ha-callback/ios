@@ -177,7 +177,9 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
                     (AVAudioPlayer replay of one line; stops without releasing the
                     audio session when a call starts)
 Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tabs),
-                    LoginView + LoginViewModel (log in with HA; no QR codes),
+                    LoginView + LoginViewModel (log in with HA; no QR codes;
+                    the welcome shows the integration's blue house, BrandIcon,
+                    a copy of design/ha-brand-icon.svg),
                     CallView (the Call tab: a menu to pick the home to call, remembered as
                     AppState.selectedHomeID in UserDefaults, then "Call home": a green
                     button centred on the screen),
