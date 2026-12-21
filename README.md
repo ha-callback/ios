@@ -1,4 +1,17 @@
-# Callback for iPhone, iPad, Mac and Apple Vision Pro
+<p align="center">
+  <img src="design/readme-icon.svg" alt="Callback app icon" width="240">
+</p>
+
+<h1 align="center">Callback for iPhone, iPad, Mac and Apple Vision Pro</h1>
+
+<p align="center">
+  <a href="https://github.com/ha-callback/ios/actions/workflows/build.yml"><img src="https://github.com/ha-callback/ios/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
+  <a href="https://github.com/ha-callback/ios/releases/latest"><img src="https://img.shields.io/github/v/release/ha-callback/ios?label=version" alt="Latest version"></a>
+  <img src="https://img.shields.io/badge/iOS-17%2B-black?logo=apple" alt="iOS 17+">
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/visionOS-1%2B-black?logo=apple" alt="visionOS 1+">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ha-callback/ios" alt="MIT licence"></a>
+</p>
 
 The Apple app for [Callback](https://github.com/ha-callback/integration):
 Home Assistant calls you, speaks, and listens to your answer.
