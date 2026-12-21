@@ -126,3 +126,6 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        # A Mac app's executable is inside Contents/MacOS (XcodeGen's default
+        # is the iOS layout), so the tests can also run on macOS.
+        "TEST_HOST[sdk=macosx*]": $(BUILT_PRODUCTS_DIR)/Callback.app/Contents/MacOS/Callback

@@ -9,25 +9,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app's dependencies, for its whole lifetime.
     let resolver = DependencyContainer.forCurrentProcess()
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard !DependencyContainer.isRunningForPreviews else { return }
+        // Record every call from launch, including ones answered while the
+        // app has no window.
+        _ = resolver.resolveRequired(CallHistory.self)
+        // Must be set before the app finishes launching: when a click on the
+        // call notification (or its Answer button) launches the app, macOS
+        // delivers that click during launch, and it's lost without a delegate.
+        let calls: CallManager = resolver.resolveRequired()
+        UNUserNotificationCenter.current().delegate = calls
+        calls.registerCategories()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !DependencyContainer.isRunningForPreviews else { return }
         CrashReporting.start(log: resolver.resolveRequired())
         MainActor.assumeIsolated {
             RemoteFlags.start(status: resolver.resolveRequired(), log: resolver.resolveRequired())
         }
-        let calls: CallManager = resolver.resolveRequired()
-        // Record every call from launch, including ones answered while the
-        // app has no window.
-        _ = resolver.resolveRequired(CallHistory.self)
-        // Must be set before the app finishes launching for a notification
-        // action (Answer) that launched the app to be delivered.
-        UNUserNotificationCenter.current().delegate = calls
-        calls.registerCategories()
         resolver.resolveRequired(PushManager.self).start()
     }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         resolver.resolveRequired(PushManager.self).didRegister(deviceToken: deviceToken)
+    }
+
+    /// A push while the app is running, even when another app is in front.
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        resolver.resolveRequired(CallManager.self).incomingPush(userInfo)
     }
 
     func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {

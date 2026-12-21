@@ -101,8 +101,23 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     // MARK: Calls
 
+    /// The call push arrived while the app is running, whichever app is in
+    /// front (`willPresent` only runs while Callback is the active app).
+    func incomingPush(_ info: [AnyHashable: Any]) {
+        guard info["call_id"] != nil else { return }
+        log.log("mac", "call push while running")
+        ring(info: info, sentAt: Date(), notificationID: nil)
+    }
+
     private func incoming(_ notification: UNNotification) {
-        let info = notification.request.content.userInfo
+        ring(
+            info: notification.request.content.userInfo,
+            sentAt: notification.date,
+            notificationID: notification.request.identifier
+        )
+    }
+
+    private func ring(info: [AnyHashable: Any], sentAt: Date, notificationID: String?) {
         guard let callID = info["call_id"] as? String, session?.callID != callID else { return }
         let caller = info["caller"] as? String ?? "Home Assistant"
         let subject = info["subject"] as? String
@@ -112,7 +127,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         )
         let ringTimeout = (info["ring_timeout"] as? NSNumber)?.doubleValue ?? 30
         // Notifications can be delivered late (e.g. the Mac was asleep).
-        let remaining = ringTimeout - Date().timeIntervalSince(notification.date)
+        let remaining = ringTimeout - Date().timeIntervalSince(sentAt)
         log.log("mac", "call notification \(callID.prefix(6)) from \(caller), \(Int(remaining)) s left to answer")
         guard remaining > 0 else { return }
         if session != nil {
@@ -123,7 +138,7 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
         let session = makeSession(callID: callID, caller: caller, client: client)
         session.subject = subject
         self.session = session
-        notificationID = notification.request.identifier
+        self.notificationID = notificationID
         callStarted(caller: caller, subject: subject, outgoing: false)
         phase = .ringing
         // Connect while ringing so Home Assistant can stop the ringing if
@@ -134,6 +149,11 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
             self?.missed()
         }
         openCallWindow?()
+        // Another app is usually in front: bounce the Dock icon until the
+        // call is answered or ends, without taking the keyboard away.
+        if !NSApp.isActive {
+            NSApp.requestUserAttention(.criticalRequest)
+        }
     }
 
     /// Call Home Assistant: an open conversation with this Mac's assistant.
@@ -242,8 +262,17 @@ final class CallManager: NSObject, ObservableObject, UNUserNotificationCenterDel
     private func finish() {
         log.log("mac", "call finished")
         stopRinging()
+        let center = UNUserNotificationCenter.current()
         if let notificationID {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationID])
+            center.removeDeliveredNotifications(withIdentifiers: [notificationID])
+        } else if let callID = session?.callID {
+            // Rung from the push itself: find the call's notification.
+            center.getDeliveredNotifications { delivered in
+                let ids = delivered
+                    .filter { $0.request.content.userInfo["call_id"] as? String == callID }
+                    .map(\.request.identifier)
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
         }
         notificationID = nil
         session = nil

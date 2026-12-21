@@ -165,7 +165,12 @@ Callback/Calls/     CallHistory (records each call the user spoke on, with HA's 
                     CallManager (CallKit; calls show in Phone's Recents unless switched
                     off in Settings; tapping one
                     just opens the app: INStartCallIntent not handled yet),
-                    MacCallManager (macOS call window),
+                    MacCallManager (macOS call window; rings from the push via
+                    AppDelegate didReceiveRemoteNotification while running, whichever
+                    app is in front (willPresent only runs while Callback is active),
+                    and from a click on the notification; the notification delegate
+                    is set in applicationWillFinishLaunching so a click that launches
+                    the app isn't lost; bounces the Dock icon while ringing),
                     CallSession (the WebSocket protocol; reports CallActivity
                     listening/speaking; pairs audio with transcript lines by role:
                     each audio_start..audio_end clip = one assistant line, each
@@ -248,6 +253,9 @@ CallbackTests/      Swift Testing unit tests (iOS and Mac, hosted by the app):
                     fresh container per test. Run: xcodegen, then
                     xcodebuild test -scheme Callback -destination <an iPhone simulator>
                     CODE_SIGNING_ALLOWED=NO. CI's `test` job runs them with coverage.
+                    They also run on the Mac (-destination 'platform=macOS', signed:
+                    project.yml sets the macOS TEST_HOST); MacIncomingCallTests and
+                    the Mac permissions-footer tests only run there.
 ```
 
 Icons: Material Design Icons (Pictogrammers, `@mdi/svg`, Apache 2.0), the set
