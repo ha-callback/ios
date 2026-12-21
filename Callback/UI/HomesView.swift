@@ -96,6 +96,9 @@ struct HomeDetailView: View {
     @State private var saving = false
     @State private var error: String?
     @State private var confirmingRemove = false
+    /// When the test call Home Assistant was asked for should ring.
+    @State private var testCallAt: Date?
+    @State private var testCallError: String?
 
     init(_ resolver: DependencyContainer, homeID: String) {
         self.homeID = homeID
@@ -152,10 +155,18 @@ struct HomeDetailView: View {
                     }
                 }
 
+                if status.registered {
+                    Section {
+                        testCallButton
+                    } header: {
+                        Text("Test call")
+                    } footer: {
+                        Text("Home Assistant rings this device in \(AppState.testCallDelay) seconds, so you can lock it first and check it rings like a real call. There's also a \"Test call\" button on this device's page in Home Assistant.")
+                    }
+                }
+
                 Section {
                     Button("Sign out of \(home.title)", role: .destructive) { confirmingRemove = true }
-                } footer: {
-                    Text("Use the \"Test call\" button on this device's page in Home Assistant to try it.")
                 }
             }
         }
@@ -167,6 +178,9 @@ struct HomeDetailView: View {
         .alert("Couldn't save", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil; load() }
         } message: { Text(error ?? "") }
+        .alert("Couldn't ask for a test call", isPresented: Binding(get: { testCallError != nil }, set: { if !$0 { testCallError = nil } })) {
+            Button("OK") { testCallError = nil }
+        } message: { Text(testCallError ?? "") }
         .alert("Sign out of \(home?.title ?? "this home")?", isPresented: $confirmingRemove) {
             Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) {
@@ -177,6 +191,33 @@ struct HomeDetailView: View {
             }
         } message: {
             Text("This device is removed from that Home Assistant, so it can't call this device any more.")
+        }
+    }
+
+    /// "Ring me in 30 seconds", then a countdown until it rings.
+    private var testCallButton: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let left = testCallAt.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0
+            Button(action: scheduleTestCall) {
+                HStack(spacing: 8) {
+                    Image("mdi.phone-incoming")
+                    Text(left > 0 ? "Ringing in \(left) s" : "Ring me in \(AppState.testCallDelay) seconds")
+                        .monospacedDigit()
+                }
+            }
+            .disabled(saving)
+        }
+    }
+
+    private func scheduleTestCall() {
+        saving = true
+        Task {
+            if let message = await state.scheduleTestCall(homeID) {
+                testCallError = message.prefix(1).uppercased() + message.dropFirst()
+            } else {
+                testCallAt = .now.addingTimeInterval(TimeInterval(AppState.testCallDelay))
+            }
+            saving = false
         }
     }
 

@@ -239,6 +239,24 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// How long Home Assistant waits before ringing with a test call, so
+    /// there's time to lock the device first.
+    static let testCallDelay = 30
+
+    /// Ask a home to ring this device in `testCallDelay` seconds. Returns an
+    /// error message, or nil.
+    func scheduleTestCall(_ homeID: String) async -> String? {
+        do {
+            try await clients.client(for: homeID).scheduleTestCall(delay: Self.testCallDelay)
+            log.log("app", "test call scheduled in \(Self.testCallDelay) s")
+            return nil
+        } catch let error as HTTPError {
+            return error.message
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func requestMicrophone() async {
         microphoneAllowed = await microphone.request()
     }

@@ -16,6 +16,9 @@ protocol HomeAssistantClient: Sendable {
     func unregister() async
     /// Start a call to Home Assistant from the app; returns the call id.
     func startCall() async throws -> String
+    /// Ask Home Assistant to ring this device with a test call after `delay`
+    /// seconds (integration 1.1+). A new request replaces a waiting one.
+    func scheduleTestCall(delay: Int) async throws
     func decline(callID: String, reason: String) async
     func callSocketRequest(callID: String) async throws -> URLRequest
     /// Absolute URL for a path Home Assistant sent us (e.g. a media URL),
@@ -183,6 +186,22 @@ struct LiveHomeAssistantClient: HomeAssistantClient {
         }
     }
 
+    func scheduleTestCall(delay: Int) async throws {
+        let s = try await session()
+        do {
+            _ = try await HTTP.send(
+                s.baseURL.appending(path: "api/callback/devices/\(DeviceInfo.deviceID)/test_call"),
+                json: ["delay": delay], bearer: s.accessToken
+            )
+        } catch let error as HTTPError where error.status == 404 && error.message == "Unknown device" {
+            throw HTTPError(status: 404, message:
+                "this device isn't registered with Home Assistant. Reopen the app to register it, then try again")
+        } catch let error as HTTPError where error.status == 404 || error.status == 405 {
+            throw HTTPError(status: error.status, message:
+                "update the Callback integration in Home Assistant (1.1.0 or newer), then try again")
+        }
+    }
+
     func decline(callID: String, reason: String) async {
         guard let s = try? await session() else { return }
         var comps = URLComponents(
@@ -273,6 +292,7 @@ final class IncomingCallClient: HomeAssistantClient, @unchecked Sendable {
         if let client = try? await resolved() { await client.unregister() }
     }
     func startCall() async throws -> String { try await resolved().startCall() }
+    func scheduleTestCall(delay: Int) async throws { try await resolved().scheduleTestCall(delay: delay) }
     func decline(callID: String, reason: String) async {
         if let client = try? await resolved() { await client.decline(callID: callID, reason: reason) }
     }

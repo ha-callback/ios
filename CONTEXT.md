@@ -202,6 +202,10 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     signed in as, status + Retry, push relay (the host Home
                     Assistant gave at the last registration, or "None: Home
                     Assistant sends calls itself"; HomeStatus.relayText);
+                    Test call, once registered: "Ring me in 30 seconds" asks
+                    Home Assistant (POST devices/{id}/test_call, integration
+                    1.1+) to ring after AppState.testCallDelay, then counts
+                    down on the button (TimelineView, the phone's own clock);
                     sign out of that home),
                     MacCallView (the Mac's call window: InCallView at 380×640, with
                     Answer/Decline while ringing; floats above other windows via the

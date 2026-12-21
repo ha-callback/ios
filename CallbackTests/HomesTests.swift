@@ -76,6 +76,7 @@ private struct KnowsCall: HomeAssistantClient {
     func update(name: String?, entityID: String?) async throws -> DeviceUpdate { DeviceUpdate(name: home) }
     func unregister() async {}
     func startCall() async throws -> String { home }
+    func scheduleTestCall(delay: Int) async throws {}
     func decline(callID: String, reason: String) async {}
     func callSocketRequest(callID: String) async throws -> URLRequest { throw URLError(.badURL) }
     func resolve(_ path: String) async throws -> (URL, String) { throw URLError(.badURL) }

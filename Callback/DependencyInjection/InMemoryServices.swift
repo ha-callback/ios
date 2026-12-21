@@ -145,6 +145,8 @@ struct StubHomeAssistantClient: HomeAssistantClient {
 
     func startCall() async throws -> String { "preview-call" }
 
+    func scheduleTestCall(delay: Int) async throws {}
+
     func decline(callID: String, reason: String) async {}
 
     func callSocketRequest(callID: String) async throws -> URLRequest {
