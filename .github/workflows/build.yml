@@ -15,7 +15,7 @@ jobs:
           - "generic/platform=macOS"
           - "generic/platform=visionOS"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: brew install xcodegen && xcodegen
       - name: Build (unsigned)
         run: >
