@@ -1,6 +1,26 @@
 import AVFoundation
 import Foundation
 import Network
+import UserNotifications
+
+/// Whether the system lets the app show notifications. The Mac rings with a
+/// notification; iPhone, iPad and Vision Pro ring through CallKit, which
+/// needs no notification permission, so there it's always allowed.
+protocol NotificationPermission: Sendable {
+    /// False only once notifications have been turned off; not asked yet
+    /// counts as allowed, since the app asks at launch.
+    func isAllowed() async -> Bool
+}
+
+struct SystemNotificationPermission: NotificationPermission {
+    func isAllowed() async -> Bool {
+        #if os(macOS)
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus != .denied
+        #else
+        true
+        #endif
+    }
+}
 
 /// Whether the app may use the microphone, and asking for it.
 protocol MicrophonePermission: Sendable {

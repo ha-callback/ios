@@ -33,8 +33,12 @@ struct RootView: View {
         .onAppear { calls.openCallWindow = { openWindow(id: CallWindowID.value) } }
         #endif
         .onChange(of: scenePhase) { _, phase in
-            // Keep the push token and device name fresh in Home Assistant.
-            if phase == .active { Task { await state.register() } }
+            // Keep the push token and device name fresh in Home Assistant,
+            // and pick up permissions changed in the system's settings.
+            if phase == .active {
+                Task { await state.register() }
+                Task { await state.refreshPermissions() }
+            }
         }
         .alert(ServiceStatus.outageTitle, isPresented: $status.showOutageAlert) {
             Button("OK") {}

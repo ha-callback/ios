@@ -27,6 +27,9 @@ extension DependencyContainer {
         resolver.register(MicrophonePermission.self, registration: .singleton) {
             SystemMicrophonePermission()
         }
+        resolver.register(NotificationPermission.self, registration: .singleton) {
+            SystemNotificationPermission()
+        }
         resolver.register(NetworkMonitor.self, registration: .singleton) {
             PathNetworkMonitor()
         }

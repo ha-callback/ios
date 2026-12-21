@@ -1,7 +1,7 @@
 import Foundation
 import SwiftDependencyInjection
 
-/// How a home's registration went, for Homes.
+/// How a home's registration went, for the Settings tab.
 struct HomeStatus: Equatable {
     var text = "Not registered"
     /// The last registration failed, or registered without push because the
@@ -13,7 +13,7 @@ struct HomeStatus: Equatable {
     /// The last registration reached Home Assistant, so `relayHost` is known.
     var registered = false
 
-    /// What Homes shows as the push relay, once registered.
+    /// What a home's page shows as the push relay, once registered.
     var relayText: String? {
         guard registered else { return nil }
         return relayHost ?? "None: Home Assistant sends calls itself"
@@ -30,6 +30,8 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(selectedHomeID, forKey: Self.selectedHomeKey) }
     }
     @Published private(set) var microphoneAllowed: Bool
+    /// Only ever false on the Mac (see NotificationPermission).
+    @Published private(set) var notificationsAllowed = true
 
     private static let selectedHomeKey = "selected_home_id"
 
@@ -40,6 +42,7 @@ final class AppState: ObservableObject {
     private let push: PushTokenProvider
     private let settings: DeviceSettings
     private let microphone: MicrophonePermission
+    private let notifications: NotificationPermission
     private let history: CallHistory
     private let network: NetworkMonitor
     let log: DebugLogging
@@ -52,6 +55,7 @@ final class AppState: ObservableObject {
         push: PushTokenProvider,
         settings: DeviceSettings,
         microphone: MicrophonePermission,
+        notifications: NotificationPermission,
         history: CallHistory,
         network: NetworkMonitor,
         log: DebugLogging
@@ -63,10 +67,12 @@ final class AppState: ObservableObject {
         self.push = push
         self.settings = settings
         self.microphone = microphone
+        self.notifications = notifications
         self.history = history
         self.network = network
         self.log = log
         microphoneAllowed = microphone.isGranted
+        Task { await refreshPermissions() }
         selectedHomeID = UserDefaults.standard.string(forKey: Self.selectedHomeKey)
         Task { await reloadHomes(); await register() }
         push.onTokenChange = { [weak self] _ in
@@ -88,6 +94,7 @@ final class AppState: ObservableObject {
             push: resolver.resolveRequired(),
             settings: resolver.resolveRequired(),
             microphone: resolver.resolveRequired(),
+            notifications: resolver.resolveRequired(),
             history: resolver.resolveRequired(),
             network: resolver.resolveRequired(),
             log: resolver.resolveRequired()
@@ -259,6 +266,17 @@ final class AppState: ObservableObject {
 
     func requestMicrophone() async {
         microphoneAllowed = await microphone.request()
+    }
+
+    /// A permission the app needs is missing: the Settings tab shows a badge
+    /// and a way to fix it.
+    var needsPermissions: Bool { !microphoneAllowed || !notificationsAllowed }
+
+    /// Reads the permissions again, for when they may have been changed in
+    /// the system's settings (the app coming back to the front).
+    func refreshPermissions() async {
+        microphoneAllowed = microphone.isGranted
+        notificationsAllowed = await notifications.isAllowed()
     }
 
     /// Sign out of one home: it can no longer call this device.

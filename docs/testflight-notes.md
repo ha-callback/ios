@@ -18,7 +18,7 @@ You need a Home Assistant with the Callback integration (from Home Assistant's M
 SIGNING IN
 - Press "Log in with Home Assistant", enter your address and sign in on Home Assistant's own login page. Try two-factor codes if you use them.
 - Try an address without https://, and a local http:// address (you should be warned that it isn't encrypted).
-- Add a second home with + on the Homes tab, rename this device in a home, and sign out of one home.
+- Add a second home with "Add home" on the Settings tab, rename this device in a home, and sign out of one home.
 
 RINGING
 - Press the "Test call" button for your phone in Home Assistant, or run callback.announce from an automation.

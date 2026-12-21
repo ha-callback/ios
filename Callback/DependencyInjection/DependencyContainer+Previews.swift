@@ -7,6 +7,7 @@ extension DependencyContainer {
     static func forPreview(
         signedIn: Bool = true,
         microphoneAllowed: Bool = true,
+        notificationsAllowed: Bool = true,
         registrationFails: Bool = false,
         logLines: [String] = InMemoryDebugLog.sampleLines,
         callHistory: [CallRecord] = CallRecord.previewHistory,
@@ -31,6 +32,9 @@ extension DependencyContainer {
         }
         resolver.register(MicrophonePermission.self, registration: .singleton) {
             FixedMicrophonePermission(isGranted: microphoneAllowed)
+        }
+        resolver.register(NotificationPermission.self, registration: .singleton) {
+            FixedNotificationPermission(allowed: notificationsAllowed)
         }
         resolver.register(HomeClients.self, registration: .singleton) {
             StubHomeClients(registrationFails: registrationFails)

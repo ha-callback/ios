@@ -124,7 +124,7 @@ Callback/App/       CallbackApp (AppDelegate owns the DI container), AppState,
                     RemoteFlags (Remote Config, real-time updates) ->
                     ServiceStatus: `relay_outage` (Boolean, set in the
                     Firebase console) shows an alert on launch, a "!" badge
-                    on the Homes tab and a banner above the list of homes.
+                    on the Settings tab and a banner at the top of it.
                     Settings > Debug > "Test crash reporting" crashes on
                     purpose to check Crashlytics.
 Callback/Auth/      HomeAssistantClient, LoginAPI (OAuth),
@@ -192,11 +192,20 @@ Callback/UI/        RootView (signed out: LoginView; signed in: SignedInView tab
                     overrideOutputAudioPort, applied at didActivate if chosen
                     earlier and kept in sync from route changes; closes when
                     the call ends),
-                    HomesView (the Homes tab: the outage banner, then the list of
-                    homes; "+" opens LoginView in a sheet, which closes once a home is
-                    added; the leading gear opens AppSettingsView: Recents switch
-                    (iOS/visionOS), Save call audio, microphone, Debug -> DebugView with
-                    view/share debug log, Full logging and Test crash reporting),
+                    SettingsView (the Settings tab, cog icon: the outage banner,
+                    Recents switch (iOS/visionOS), Save call audio, "Allow
+                    microphone" while it isn't granted, "Open notification
+                    settings" on the Mac while notifications are turned off
+                    (NotificationPermission; iPhone/iPad/Vision Pro ring via
+                    CallKit and need none). The tab shows a "!" badge for a
+                    relay outage or while either permission is missing
+                    (AppState.needsPermissions, read again whenever the app
+                    comes to the front),
+                    then Homes (the list of homes, each opening HomeDetailView,
+                    with an "Add home" button under the list that opens
+                    LoginView in a sheet, which closes once a home is added),
+                    then Debug -> DebugView with view/share debug log, Full
+                    logging and Test crash reporting),
                     HomeDetailView (one home: device name and entity ID, saved on
                     return via PATCH /api/callback/devices/{id}; server, connection,
                     signed in as, status + Retry, push relay (the host Home

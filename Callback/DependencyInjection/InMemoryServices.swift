@@ -178,6 +178,12 @@ final class InMemoryDeviceSettings: DeviceSettings, @unchecked Sendable {
     }
 }
 
+struct FixedNotificationPermission: NotificationPermission {
+    var allowed: Bool
+
+    func isAllowed() async -> Bool { allowed }
+}
+
 struct FixedMicrophonePermission: MicrophonePermission {
     var isGranted: Bool
 

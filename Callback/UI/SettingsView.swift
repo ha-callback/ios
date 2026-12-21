@@ -1,55 +1,106 @@
 import SwiftDependencyInjection
 import SwiftUI
 
-/// The Homes tab: the homes this device is signed in to. "+" adds one (the
-/// same sign-in as the first time); a home opens its settings. The gear
-/// opens settings for the app as a whole.
-struct HomesView: View {
+/// The Settings tab: settings for the app as a whole (with a way to fix any
+/// missing permission, which also badges the tab), then the homes this
+/// device is signed in to, then Debug. "Add home" under the list of homes
+/// opens the same sign-in as the first time; a home opens its own settings.
+struct SettingsView: View {
     private let resolver: DependencyContainer
     @ObservedObject private var state: AppState
     @ObservedObject private var status: ServiceStatus
+    #if !os(macOS)
+    @ObservedObject private var calls: CallManager
+    #endif
+    @ObservedObject private var history: CallHistory
     @State private var adding = false
+    @Environment(\.openURL) private var openURL
 
     init(_ resolver: DependencyContainer) {
         self.resolver = resolver
         state = resolver.resolveRequired()
         status = resolver.resolveRequired()
+        #if !os(macOS)
+        calls = resolver.resolveRequired()
+        #endif
+        history = resolver.resolveRequired()
     }
 
     var body: some View {
-        List {
+        Form {
             if status.relayOutage {
                 OutageBanner()
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
+
+            #if !os(macOS)
+            Section {
+                Toggle("Show calls in Recents", isOn: $calls.showsCallsInRecents)
+            } footer: {
+                Text("With this on, calls with Home Assistant appear in the Phone app.")
+            }
+            #endif
+
+            Section {
+                Toggle("Save call audio", isOn: $history.savesCallAudio)
+                if history.totalAudioBytes > 0 {
+                    LabeledContent("Saved audio", value: ByteCountFormatter.string(
+                        fromByteCount: Int64(history.totalAudioBytes), countStyle: .file))
+                }
+            } header: {
+                Text("Calls")
+            } footer: {
+                Text("Keeps a recording of what's said on each call, encrypted and on this device only, so you can tap a line in Calls to hear it again. Recordings are deleted with their call.")
+            }
+
+            if !state.microphoneAllowed {
+                Section {
+                    Button("Allow microphone") { Task { await state.requestMicrophone() } }
+                } footer: {
+                    Text("Needed so Home Assistant can hear your answers.")
+                }
+            }
+
+            #if os(macOS)
+            if !state.notificationsAllowed {
+                Section {
+                    Button("Open notification settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                            openURL(url)
+                        }
+                    }
+                } footer: {
+                    Text("Calls ring as notifications on the Mac. Turn on notifications for Callback in System Settings.")
+                }
+            }
+            #endif
+
             Section {
                 ForEach(state.homes) { home in
                     NavigationLink(value: home.id) {
                         HomeRow(home: home, status: state.status(of: home))
                     }
                 }
+                Button("Add home") { adding = true }
+            } header: {
+                Text("Homes")
             } footer: {
                 Text("Home Assistant calls this device through any of these homes. Tap a home to change how this device appears in it.")
             }
+
+            Section {
+                NavigationLink {
+                    DebugView(resolver)
+                } label: {
+                    Label("Debug", image: "mdi.bug")
+                }
+            }
         }
-        .navigationTitle("Homes")
+        .formStyle(.grouped)
+        .navigationTitle("Settings")
         .navigationDestination(for: String.self) { id in
             HomeDetailView(resolver, homeID: id)
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { adding = true } label: {
-                    Image(systemName: "plus").accessibilityLabel("Add home")
-                }
-            }
-            ToolbarItem(placement: .navigation) {
-                NavigationLink {
-                    AppSettingsView(resolver)
-                } label: {
-                    Image("mdi.cog").accessibilityLabel("Settings")
-                }
-            }
         }
         .sheet(isPresented: $adding) {
             NavigationStack {
@@ -239,72 +290,15 @@ struct HomeDetailView: View {
     private func isInsecure(_ home: Home) -> Bool { home.session.baseURL.scheme == "http" }
 }
 
-/// Settings for the app as a whole, on every home.
-struct AppSettingsView: View {
-    private let resolver: DependencyContainer
-    @ObservedObject private var state: AppState
-    @ObservedObject private var calls: CallManager
-    @ObservedObject private var history: CallHistory
-
-    init(_ resolver: DependencyContainer) {
-        self.resolver = resolver
-        state = resolver.resolveRequired()
-        calls = resolver.resolveRequired()
-        history = resolver.resolveRequired()
-    }
-
-    var body: some View {
-        Form {
-            #if !os(macOS)
-            Section {
-                Toggle("Show calls in Recents", isOn: $calls.showsCallsInRecents)
-            } footer: {
-                Text("With this on, calls with Home Assistant appear in the Phone app.")
-            }
-            #endif
-
-            Section {
-                Toggle("Save call audio", isOn: $history.savesCallAudio)
-                if history.totalAudioBytes > 0 {
-                    LabeledContent("Saved audio", value: ByteCountFormatter.string(
-                        fromByteCount: Int64(history.totalAudioBytes), countStyle: .file))
-                }
-            } header: {
-                Text("Calls")
-            } footer: {
-                Text("Keeps a recording of what's said on each call, encrypted and on this device only, so you can tap a line in Calls to hear it again. Recordings are deleted with their call.")
-            }
-
-            if !state.microphoneAllowed {
-                Section {
-                    Button("Allow microphone") { Task { await state.requestMicrophone() } }
-                } footer: {
-                    Text("Needed so Home Assistant can hear your answers.")
-                }
-            }
-
-            Section {
-                NavigationLink {
-                    DebugView(resolver)
-                } label: {
-                    Label("Debug", image: "mdi.bug")
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("Settings")
-    }
-}
-
-#Preview("Homes") {
+#Preview("Settings") {
     NavigationStack {
-        HomesView(.forPreview(homes: [.preview, .previewBeach]))
+        SettingsView(.forPreview(homes: [.preview, .previewBeach]))
     }
 }
 
 #Preview("Relay outage") {
     NavigationStack {
-        HomesView(.forPreview(relayOutage: true))
+        SettingsView(.forPreview(relayOutage: true))
     }
 }
 
@@ -320,8 +314,8 @@ struct AppSettingsView: View {
     }
 }
 
-#Preview("Settings") {
+#Preview("Microphone not allowed") {
     NavigationStack {
-        AppSettingsView(.forPreview(microphoneAllowed: false))
+        SettingsView(.forPreview(microphoneAllowed: false))
     }
 }
